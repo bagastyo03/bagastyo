@@ -1,23 +1,36 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { fetchCategories, fetchPoemBySlug, updatePoem } from '../services/api';
+import { fetchCategories, fetchPoemBySlug, updatePoem, getCurrentUser } from '../services/api';
+import {
+  WORK_STATUS,
+  WORK_TYPES,
+  WORK_TYPE_LABELS,
+  isAdmin,
+  isEditor,
+  normalizeWorkStatus,
+} from '../utils/permissions';
 import { sanitizeHtml } from '../utils/sanitizeHtml';
-import { CornerUpLeft, ImagePlus } from 'lucide-react';
+import { CornerUpLeft, ImagePlus, Info, AlertTriangle } from 'lucide-react';
 
 export default function PoemEdit() {
   const navigate = useNavigate();
   const { slug } = useParams();
   const editorRef = useRef(null);
   const quillInstance = useRef(null);
+  const [currentUser] = useState(getCurrentUser());
+  const userIsAdmin = isAdmin(currentUser);
+  const userIsEditor = isEditor(currentUser);
 
   const [poem, setPoem] = useState(null);
   const [title, setTitle] = useState('');
+  const [workType, setWorkType] = useState(WORK_TYPES.PUISI);
   const [categoryId, setCategoryId] = useState('');
   const [excerpt, setExcerpt] = useState('');
   const [content, setContent] = useState('');
   const [categories, setCategories] = useState([]);
-  const [status, setStatus] = useState('published');
+  const [status, setStatus] = useState(WORK_STATUS.PENDING);
   const [coverFile, setCoverFile] = useState(null);
+  const [coverUrl, setCoverUrl] = useState('');
   const [coverPreview, setCoverPreview] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -28,14 +41,23 @@ export default function PoemEdit() {
         setCategories(list);
         setPoem(loadedPoem);
         setTitle(loadedPoem.title);
+        setWorkType(loadedPoem.work_type || WORK_TYPES.PUISI);
         setCategoryId(String(loadedPoem.category_id || (list[0]?.id ?? '')));
         setExcerpt(loadedPoem.excerpt || '');
         setContent(loadedPoem.content || '');
-        setStatus(loadedPoem.status || 'published');
+        const normStatus = normalizeWorkStatus(loadedPoem.status);
+        if (userIsAdmin) {
+          setStatus(normStatus);
+        } else if (userIsEditor) {
+          setStatus(normStatus === WORK_STATUS.DRAFT ? WORK_STATUS.DRAFT : WORK_STATUS.IN_REVIEW);
+        } else {
+          setStatus(normStatus === WORK_STATUS.DRAFT ? WORK_STATUS.DRAFT : WORK_STATUS.PENDING);
+        }
+        setCoverUrl(loadedPoem.cover_image || '');
         setCoverPreview(loadedPoem.cover_image || '');
       })
       .catch(() => navigate('/dashboard'));
-  }, [slug, navigate]);
+  }, [slug, navigate, userIsAdmin, userIsEditor]);
 
   useEffect(() => {
     if (poem && editorRef.current && !quillInstance.current && window.Quill) {
@@ -71,10 +93,16 @@ export default function PoemEdit() {
     setCoverPreview(URL.createObjectURL(file));
   };
 
+  const handleCoverUrlChange = (e) => {
+    const val = e.target.value;
+    setCoverUrl(val);
+    if (!coverFile) setCoverPreview(val);
+  };
+
   const handleSave = async (e) => {
     e.preventDefault();
     if (!title.trim() || !content.trim()) {
-      alert('Judul dan isi cerita wajib diisi!');
+      alert('Judul dan isi karya wajib diisi!');
       return;
     }
 
@@ -83,14 +111,16 @@ export default function PoemEdit() {
       await updatePoem(poem.id, {
         title: title.trim(),
         category_id: categoryId,
+        work_type: workType,
         excerpt: excerpt.trim(),
         content,
         status,
         coverFile,
+        coverUrl: coverUrl.trim(),
       });
       navigate('/dashboard');
     } catch (err) {
-      alert(err.message || 'Gagal memperbarui cerita.');
+      alert(err.message || 'Gagal memperbarui karya.');
     } finally {
       setSubmitting(false);
     }
@@ -115,6 +145,29 @@ export default function PoemEdit() {
           </button>
         </div>
 
+        {(poem.review_note || poem.decision_note) && (
+          <div className="mb-8 space-y-3">
+            {poem.review_note && (
+              <div className="bg-sky-50 dark:bg-sky-950/20 border border-sky-200 dark:border-sky-900/40 rounded-2xl p-5 flex items-start gap-3">
+                <Info className="w-5 h-5 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
+                <div className="text-sm text-sky-800 dark:text-sky-200">
+                  <p className="font-bold mb-1">Catatan Tinjauan Editor:</p>
+                  <p>{poem.review_note}</p>
+                </div>
+              </div>
+            )}
+            {poem.decision_note && (
+              <div className="bg-rose-50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/40 rounded-2xl p-5 flex items-start gap-3">
+                <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                <div className="text-sm text-rose-800 dark:text-rose-200">
+                  <p className="font-bold mb-1">Catatan Keputusan Admin:</p>
+                  <p>{poem.decision_note}</p>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="flex flex-col lg:flex-row gap-12">
           {/* Form Editor */}
           <div className="lg:w-1/2 space-y-8">
@@ -138,26 +191,42 @@ export default function PoemEdit() {
                   />
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-widest text-stone-500 mb-2">
-                    Tema/Kategori
-                  </label>
-                  <select
-                    value={categoryId}
-                    onChange={(e) => setCategoryId(e.target.value)}
-                    className="w-full bg-stone-50 dark:bg-[#151515] border border-stone-200 dark:border-stone-800 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-[#8B5E3C] dark:focus:border-[#C9A27C] text-[#1A1A1A] dark:text-[#EAEAEA]"
-                  >
-                    {categories.map((cat) => (
-                      <option key={cat.id} value={cat.id}>
-                        {cat.name}
-                      </option>
-                    ))}
-                  </select>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-widest text-stone-500 mb-2">
+                      Jenis Karya
+                    </label>
+                    <select
+                      value={workType}
+                      onChange={(e) => setWorkType(e.target.value)}
+                      className="w-full bg-stone-50 dark:bg-[#151515] border border-stone-200 dark:border-stone-800 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-[#8B5E3C] dark:focus:border-[#C9A27C] text-[#1A1A1A] dark:text-[#EAEAEA]"
+                    >
+                      <option value={WORK_TYPES.PUISI}>Puisi</option>
+                      <option value={WORK_TYPES.CERPEN}>Cerpen</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-widest text-stone-500 mb-2">
+                      Tema/Kategori
+                    </label>
+                    <select
+                      value={categoryId}
+                      onChange={(e) => setCategoryId(e.target.value)}
+                      className="w-full bg-stone-50 dark:bg-[#151515] border border-stone-200 dark:border-stone-800 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-[#8B5E3C] dark:focus:border-[#C9A27C] text-[#1A1A1A] dark:text-[#EAEAEA]"
+                    >
+                      {categories.map((cat) => (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-widest text-stone-500 mb-2">
-                    Ganti Gambar Sampul (Opsional)
+                <div className="space-y-3">
+                  <label className="block text-xs font-bold uppercase tracking-widest text-stone-500">
+                    Ganti Gambar Sampul (Upload File atau URL, Opsional)
                   </label>
                   <label className="flex items-center justify-center gap-2 w-full bg-stone-50 dark:bg-[#151515] border border-dashed border-stone-300 dark:border-stone-700 rounded-xl px-4 py-3 text-xs font-bold text-stone-600 dark:text-stone-300 cursor-pointer hover:border-[#8B5E3C]">
                     <ImagePlus className="w-4 h-4" />
@@ -169,6 +238,13 @@ export default function PoemEdit() {
                       className="hidden"
                     />
                   </label>
+                  <input
+                    type="text"
+                    value={coverUrl}
+                    onChange={handleCoverUrlChange}
+                    placeholder="Atau tempel URL gambar (https://...)"
+                    className="w-full bg-stone-50 dark:bg-[#151515] border border-stone-200 dark:border-stone-800 rounded-xl px-4 py-2.5 text-xs focus:outline-none focus:border-[#8B5E3C] dark:focus:border-[#C9A27C] text-[#1A1A1A] dark:text-[#EAEAEA]"
+                  />
                 </div>
 
                 <div>
@@ -195,32 +271,95 @@ export default function PoemEdit() {
 
                 <div>
                   <label className="block text-xs font-bold uppercase tracking-widest text-stone-500 mb-2">
-                    Status Publikasi
+                    Status Pengajuan / Publikasi
                   </label>
-                  <div className="grid grid-cols-2 gap-4">
-                    <button
-                      type="button"
-                      onClick={() => setStatus('published')}
-                      className={`py-3 rounded-xl text-xs font-bold uppercase tracking-widest transition-all cursor-pointer ${
-                        status === 'published'
-                          ? 'bg-[#8B5E3C] text-white dark:bg-[#C9A27C] dark:text-[#1A1A1A]'
-                          : 'bg-stone-50 text-stone-600 dark:bg-[#151515] dark:text-stone-400'
-                      }`}
-                    >
-                      Terbitkan
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setStatus('draft')}
-                      className={`py-3 rounded-xl text-xs font-bold uppercase tracking-widest transition-all cursor-pointer ${
-                        status === 'draft'
-                          ? 'bg-[#8B5E3C] text-white dark:bg-[#C9A27C] dark:text-[#1A1A1A]'
-                          : 'bg-stone-50 text-stone-600 dark:bg-[#151515] dark:text-stone-400'
-                      }`}
-                    >
-                      Simpan Draf
-                    </button>
-                  </div>
+                  {userIsAdmin ? (
+                    <div className="grid grid-cols-3 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setStatus(WORK_STATUS.ACCEPTED)}
+                        className={`py-3 px-2 rounded-xl text-xs font-bold uppercase tracking-wider transition-all cursor-pointer ${
+                          status === WORK_STATUS.ACCEPTED
+                            ? 'bg-[#8B5E3C] text-white dark:bg-[#C9A27C] dark:text-[#1A1A1A]'
+                            : 'bg-stone-50 text-stone-600 dark:bg-[#151515] dark:text-stone-400'
+                        }`}
+                      >
+                        ACC / Posted
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStatus(WORK_STATUS.IN_REVIEW)}
+                        className={`py-3 px-2 rounded-xl text-xs font-bold uppercase tracking-wider transition-all cursor-pointer ${
+                          status === WORK_STATUS.IN_REVIEW
+                            ? 'bg-[#8B5E3C] text-white dark:bg-[#C9A27C] dark:text-[#1A1A1A]'
+                            : 'bg-stone-50 text-stone-600 dark:bg-[#151515] dark:text-stone-400'
+                        }`}
+                      >
+                        In Review
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStatus(WORK_STATUS.DRAFT)}
+                        className={`py-3 px-2 rounded-xl text-xs font-bold uppercase tracking-wider transition-all cursor-pointer ${
+                          status === WORK_STATUS.DRAFT
+                            ? 'bg-[#8B5E3C] text-white dark:bg-[#C9A27C] dark:text-[#1A1A1A]'
+                            : 'bg-stone-50 text-stone-600 dark:bg-[#151515] dark:text-stone-400'
+                        }`}
+                      >
+                        Simpan Draf
+                      </button>
+                    </div>
+                  ) : userIsEditor ? (
+                    <div className="grid grid-cols-2 gap-4">
+                      <button
+                        type="button"
+                        onClick={() => setStatus(WORK_STATUS.IN_REVIEW)}
+                        className={`py-3 rounded-xl text-xs font-bold uppercase tracking-widest transition-all cursor-pointer ${
+                          status === WORK_STATUS.IN_REVIEW
+                            ? 'bg-[#8B5E3C] text-white dark:bg-[#C9A27C] dark:text-[#1A1A1A]'
+                            : 'bg-stone-50 text-stone-600 dark:bg-[#151515] dark:text-stone-400'
+                        }`}
+                      >
+                        In Review (Ke Admin)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStatus(WORK_STATUS.DRAFT)}
+                        className={`py-3 rounded-xl text-xs font-bold uppercase tracking-widest transition-all cursor-pointer ${
+                          status === WORK_STATUS.DRAFT
+                            ? 'bg-[#8B5E3C] text-white dark:bg-[#C9A27C] dark:text-[#1A1A1A]'
+                            : 'bg-stone-50 text-stone-600 dark:bg-[#151515] dark:text-stone-400'
+                        }`}
+                      >
+                        Simpan Draf
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-4">
+                      <button
+                        type="button"
+                        onClick={() => setStatus(WORK_STATUS.PENDING)}
+                        className={`py-3 rounded-xl text-xs font-bold uppercase tracking-widest transition-all cursor-pointer ${
+                          status === WORK_STATUS.PENDING
+                            ? 'bg-[#8B5E3C] text-white dark:bg-[#C9A27C] dark:text-[#1A1A1A]'
+                            : 'bg-stone-50 text-stone-600 dark:bg-[#151515] dark:text-stone-400'
+                        }`}
+                      >
+                        Ajukan Ulang (Pending)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStatus(WORK_STATUS.DRAFT)}
+                        className={`py-3 rounded-xl text-xs font-bold uppercase tracking-widest transition-all cursor-pointer ${
+                          status === WORK_STATUS.DRAFT
+                            ? 'bg-[#8B5E3C] text-white dark:bg-[#C9A27C] dark:text-[#1A1A1A]'
+                            : 'bg-stone-50 text-stone-600 dark:bg-[#151515] dark:text-stone-400'
+                        }`}
+                      >
+                        Simpan Draf
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <button
@@ -249,9 +388,14 @@ export default function PoemEdit() {
                 </span>
 
                 <div className="text-center mb-10 pb-8 border-b border-stone-100 dark:border-stone-800">
-                  <span className="inline-block px-4 py-1.5 rounded-full bg-stone-50 dark:bg-[#151515] text-xs font-bold text-[#8B5E3C] dark:text-[#C9A27C] uppercase tracking-wider mb-6">
-                    {currentCategoryName}
-                  </span>
+                  <div className="flex flex-wrap justify-center gap-2 mb-6">
+                    <span className="inline-block px-4 py-1.5 rounded-full bg-[#8B5E3C]/10 dark:bg-[#C9A27C]/10 text-xs font-bold text-[#8B5E3C] dark:text-[#C9A27C] uppercase tracking-wider">
+                      {WORK_TYPE_LABELS[workType] || 'Puisi'}
+                    </span>
+                    <span className="inline-block px-4 py-1.5 rounded-full bg-stone-50 dark:bg-[#151515] text-xs font-bold text-stone-600 dark:text-stone-300 uppercase tracking-wider">
+                      {currentCategoryName}
+                    </span>
+                  </div>
                   <h1 className="text-3xl md:text-4xl font-serif text-[#1A1A1A] dark:text-[#EAEAEA] tracking-tight mb-4 font-bold leading-tight">
                     {title || 'Tinta Menanti Sentuhanmu...'}
                   </h1>

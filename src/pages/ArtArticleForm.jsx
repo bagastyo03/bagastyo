@@ -8,10 +8,12 @@ import {
   getCurrentUser,
 } from '../services/api';
 import {
-  ART_STATUS,
-  canPublishArtDirectly,
+  WORK_STATUS,
   canEditArtArticle,
+  isAdmin,
+  isEditor,
   isEditorOrAdmin,
+  normalizeWorkStatus,
 } from '../utils/permissions';
 import { sanitizeHtml } from '../utils/sanitizeHtml';
 import { CornerUpLeft, Palette, Info, AlertTriangle, ImagePlus } from 'lucide-react';
@@ -25,7 +27,9 @@ export default function ArtArticleForm() {
   const quillInstance = useRef(null);
 
   const [currentUser] = useState(getCurrentUser());
-  const canPublishDirect = canPublishArtDirectly(currentUser);
+  const userIsAdmin = isAdmin(currentUser);
+  const userIsEditor = isEditor(currentUser);
+  const canPublishDirect = userIsAdmin;
 
   const [article, setArticle] = useState(null);
   const [title, setTitle] = useState('');
@@ -38,7 +42,7 @@ export default function ArtArticleForm() {
   const [content, setContent] = useState('');
   const [categories, setCategories] = useState([]);
   const [status, setStatus] = useState(
-    canPublishDirect ? ART_STATUS.PUBLISHED : ART_STATUS.PENDING_REVIEW
+    userIsAdmin ? WORK_STATUS.ACCEPTED : userIsEditor ? WORK_STATUS.IN_REVIEW : WORK_STATUS.PENDING
   );
   const [readyForQuill, setReadyForQuill] = useState(!isEditMode);
   const [submitting, setSubmitting] = useState(false);
@@ -64,14 +68,13 @@ export default function ArtArticleForm() {
           setCoverPreview(loaded.cover_image || '');
           setExcerpt(loaded.excerpt || '');
           setContent(loaded.content || '');
-          if (canPublishDirect) {
-            setStatus(loaded.status || ART_STATUS.PUBLISHED);
+          const normStatus = normalizeWorkStatus(loaded.status);
+          if (userIsAdmin) {
+            setStatus(normStatus || WORK_STATUS.ACCEPTED);
+          } else if (userIsEditor) {
+            setStatus(normStatus === WORK_STATUS.DRAFT ? WORK_STATUS.DRAFT : WORK_STATUS.IN_REVIEW);
           } else {
-            setStatus(
-              loaded.status === ART_STATUS.DRAFT
-                ? ART_STATUS.DRAFT
-                : ART_STATUS.PENDING_REVIEW
-            );
+            setStatus(normStatus === WORK_STATUS.DRAFT ? WORK_STATUS.DRAFT : WORK_STATUS.PENDING);
           }
           setReadyForQuill(true);
         } else if (catList.length > 0) {
@@ -190,13 +193,26 @@ export default function ArtArticleForm() {
           </button>
         </div>
 
-        {isEditMode && article?.review_note && (
-          <div className="mb-8 bg-rose-50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/40 rounded-2xl p-5 flex items-start gap-3">
-            <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
-            <div className="text-sm text-rose-800 dark:text-rose-200">
-              <p className="font-bold mb-1">Catatan Revisi dari Editor:</p>
-              <p>{article.review_note}</p>
-            </div>
+        {isEditMode && (article?.review_note || article?.decision_note) && (
+          <div className="mb-8 space-y-3">
+            {article.review_note && (
+              <div className="bg-sky-50 dark:bg-sky-950/20 border border-sky-200 dark:border-sky-900/40 rounded-2xl p-5 flex items-start gap-3">
+                <Info className="w-5 h-5 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
+                <div className="text-sm text-sky-800 dark:text-sky-200">
+                  <p className="font-bold mb-1">Catatan Tinjauan Editor:</p>
+                  <p>{article.review_note}</p>
+                </div>
+              </div>
+            )}
+            {article.decision_note && (
+              <div className="bg-rose-50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/40 rounded-2xl p-5 flex items-start gap-3">
+                <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                <div className="text-sm text-rose-800 dark:text-rose-200">
+                  <p className="font-bold mb-1">Catatan Keputusan Admin:</p>
+                  <p>{article.decision_note}</p>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -313,31 +329,31 @@ export default function ArtArticleForm() {
                     <div className="grid grid-cols-3 gap-3">
                       <button
                         type="button"
-                        onClick={() => setStatus(ART_STATUS.PUBLISHED)}
+                        onClick={() => setStatus(WORK_STATUS.ACCEPTED)}
                         className={`py-3 px-2 rounded-xl text-xs font-bold uppercase tracking-wider transition-all cursor-pointer ${
-                          status === ART_STATUS.PUBLISHED
+                          status === WORK_STATUS.ACCEPTED
                             ? 'bg-[#8B5E3C] text-white dark:bg-[#C9A27C] dark:text-[#1A1A1A]'
                             : 'bg-stone-50 text-stone-600 dark:bg-[#151515] dark:text-stone-400'
                         }`}
                       >
-                        Terbitkan
+                        ACC / Posted
                       </button>
                       <button
                         type="button"
-                        onClick={() => setStatus(ART_STATUS.PENDING_REVIEW)}
+                        onClick={() => setStatus(WORK_STATUS.PENDING)}
                         className={`py-3 px-2 rounded-xl text-xs font-bold uppercase tracking-wider transition-all cursor-pointer ${
-                          status === ART_STATUS.PENDING_REVIEW
+                          status === WORK_STATUS.PENDING
                             ? 'bg-[#8B5E3C] text-white dark:bg-[#C9A27C] dark:text-[#1A1A1A]'
                             : 'bg-stone-50 text-stone-600 dark:bg-[#151515] dark:text-stone-400'
                         }`}
                       >
-                        Antrean Review
+                        Pending
                       </button>
                       <button
                         type="button"
-                        onClick={() => setStatus(ART_STATUS.DRAFT)}
+                        onClick={() => setStatus(WORK_STATUS.DRAFT)}
                         className={`py-3 px-2 rounded-xl text-xs font-bold uppercase tracking-wider transition-all cursor-pointer ${
-                          status === ART_STATUS.DRAFT
+                          status === WORK_STATUS.DRAFT
                             ? 'bg-[#8B5E3C] text-white dark:bg-[#C9A27C] dark:text-[#1A1A1A]'
                             : 'bg-stone-50 text-stone-600 dark:bg-[#151515] dark:text-stone-400'
                         }`}
@@ -345,25 +361,58 @@ export default function ArtArticleForm() {
                         Simpan Draf
                       </button>
                     </div>
+                  ) : userIsEditor ? (
+                    <>
+                      <div className="grid grid-cols-2 gap-4">
+                        <button
+                          type="button"
+                          onClick={() => setStatus(WORK_STATUS.IN_REVIEW)}
+                          className={`py-3 rounded-xl text-xs font-bold uppercase tracking-widest transition-all cursor-pointer ${
+                            status === WORK_STATUS.IN_REVIEW
+                              ? 'bg-[#8B5E3C] text-white dark:bg-[#C9A27C] dark:text-[#1A1A1A]'
+                              : 'bg-stone-50 text-stone-600 dark:bg-[#151515] dark:text-stone-400'
+                          }`}
+                        >
+                          Kirim ke Admin (In Review)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setStatus(WORK_STATUS.DRAFT)}
+                          className={`py-3 rounded-xl text-xs font-bold uppercase tracking-widest transition-all cursor-pointer ${
+                            status === WORK_STATUS.DRAFT
+                              ? 'bg-[#8B5E3C] text-white dark:bg-[#C9A27C] dark:text-[#1A1A1A]'
+                              : 'bg-stone-50 text-stone-600 dark:bg-[#151515] dark:text-stone-400'
+                          }`}
+                        >
+                          Simpan Draf
+                        </button>
+                      </div>
+                      <div className="mt-3 flex items-start gap-2 text-xs text-sky-800 dark:text-sky-300 bg-sky-50/70 dark:bg-sky-950/20 border border-sky-200/70 dark:border-sky-900/40 rounded-xl p-3">
+                        <Info className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span>
+                          Sebagai Editor, artikel akan berstatus <strong>In Review</strong> menunggu keputusan akhir Admin (Accepted / Declined).
+                        </span>
+                      </div>
+                    </>
                   ) : (
                     <>
                       <div className="grid grid-cols-2 gap-4">
                         <button
                           type="button"
-                          onClick={() => setStatus(ART_STATUS.PENDING_REVIEW)}
+                          onClick={() => setStatus(WORK_STATUS.PENDING)}
                           className={`py-3 rounded-xl text-xs font-bold uppercase tracking-widest transition-all cursor-pointer ${
-                            status === ART_STATUS.PENDING_REVIEW
+                            status === WORK_STATUS.PENDING
                               ? 'bg-[#8B5E3C] text-white dark:bg-[#C9A27C] dark:text-[#1A1A1A]'
                               : 'bg-stone-50 text-stone-600 dark:bg-[#151515] dark:text-stone-400'
                           }`}
                         >
-                          Ajukan ke Editor
+                          Unggah Karya (Pending)
                         </button>
                         <button
                           type="button"
-                          onClick={() => setStatus(ART_STATUS.DRAFT)}
+                          onClick={() => setStatus(WORK_STATUS.DRAFT)}
                           className={`py-3 rounded-xl text-xs font-bold uppercase tracking-widest transition-all cursor-pointer ${
-                            status === ART_STATUS.DRAFT
+                            status === WORK_STATUS.DRAFT
                               ? 'bg-[#8B5E3C] text-white dark:bg-[#C9A27C] dark:text-[#1A1A1A]'
                               : 'bg-stone-50 text-stone-600 dark:bg-[#151515] dark:text-stone-400'
                           }`}
@@ -374,7 +423,7 @@ export default function ArtArticleForm() {
                       <div className="mt-3 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-300 bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-900/40 rounded-xl p-3">
                         <Info className="w-4 h-4 shrink-0 mt-0.5" />
                         <span>
-                          Tulisan Anda akan ditinjau oleh Editor terlebih dahulu sebelum diterbitkan di katalog Artikel Seni.
+                          Alur moderasi: <strong>Pending</strong> (antrean Editor) → <strong>In Review</strong> (ditinjau Editor) → <strong>Accepted / Posted</strong> atau <strong>Declined</strong> (keputusan Admin).
                         </span>
                       </div>
                     </>
@@ -388,8 +437,8 @@ export default function ArtArticleForm() {
                 >
                   {submitting
                     ? 'Menyimpan...'
-                    : status === ART_STATUS.PENDING_REVIEW && !canPublishDirect
-                    ? 'Kirim untuk Review Editor'
+                    : status === WORK_STATUS.PENDING && !canPublishDirect
+                    ? 'Unggah ke Antrean Editor'
                     : isEditMode
                     ? 'Perbarui Artikel Seni'
                     : 'Simpan Artikel Seni'}

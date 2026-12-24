@@ -8,14 +8,17 @@ import {
   getCurrentUser,
 } from '../services/api';
 import {
-  ART_STATUS,
-  ART_STATUS_META,
+  WORK_STATUS,
+  WORK_STATUS_META,
+  WORK_TYPE_LABELS,
   ROLE_LABELS,
   ROLE_BADGE_CLASSES,
   normalizeRole,
+  normalizeWorkStatus,
   isAdmin,
   isEditorOrAdmin,
 } from '../utils/permissions';
+import ModerationStepper from '../components/ModerationStepper';
 import {
   Edit2,
   Trash2,
@@ -27,6 +30,8 @@ import {
   ShieldCheck,
   MessageSquareWarning,
   Users,
+  Info,
+  XCircle,
 } from 'lucide-react';
 
 export default function Dashboard() {
@@ -63,12 +68,12 @@ export default function Dashboard() {
   }, []);
 
   const handleDeletePoem = async (id) => {
-    if (!window.confirm('Apakah Anda yakin ingin menghapus cerita ini?')) return;
+    if (!window.confirm('Apakah Anda yakin ingin menghapus karya ini?')) return;
     try {
       await deletePoem(id);
       setMyPoems((prev) => prev.filter((p) => Number(p.id) !== Number(id)));
     } catch (err) {
-      alert(err.message || 'Gagal menghapus cerita.');
+      alert(err.message || 'Gagal menghapus karya.');
     }
   };
 
@@ -82,11 +87,16 @@ export default function Dashboard() {
     }
   };
 
-  const publishedArtCount = myArticles.filter((a) => a.status === ART_STATUS.PUBLISHED).length;
-  const pendingArtCount = myArticles.filter((a) => a.status === ART_STATUS.PENDING_REVIEW).length;
-  const totalDraftCount =
-    myPoems.filter((p) => p.status === 'draft').length +
-    myArticles.filter((a) => a.status === ART_STATUS.DRAFT).length;
+  const allWorks = [...myPoems, ...myArticles];
+  const acceptedCount = allWorks.filter((w) => normalizeWorkStatus(w.status) === WORK_STATUS.ACCEPTED).length;
+  const activeModerationCount = allWorks.filter((w) => {
+    const s = normalizeWorkStatus(w.status);
+    return s === WORK_STATUS.PENDING || s === WORK_STATUS.IN_REVIEW;
+  }).length;
+  const declinedOrDraftCount = allWorks.filter((w) => {
+    const s = normalizeWorkStatus(w.status);
+    return s === WORK_STATUS.DECLINED || s === WORK_STATUS.DRAFT;
+  }).length;
 
   const userRole = normalizeRole(currentUser?.role);
 
@@ -95,7 +105,7 @@ export default function Dashboard() {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
 
         {/* Header */}
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6 mb-12">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6 mb-10">
           <div>
             <div className="flex items-center gap-3 mb-2">
               <h1 className="text-3xl font-serif font-bold text-stone-900 dark:text-stone-100">
@@ -114,7 +124,7 @@ export default function Dashboard() {
               <span className="font-bold text-[#8B5E3C] dark:text-[#C9A27C]">
                 {currentUser?.name}
               </span>
-              . Kelola cerita dan pengajuan artikel seni Anda di sini.
+              . Unggah karya (artikel seni, puisi, cerpen) dan pantau status moderasi Anda di sini.
             </p>
           </div>
 
@@ -124,7 +134,7 @@ export default function Dashboard() {
               className="inline-flex items-center gap-2 bg-[#8B5E3C] hover:bg-[#704B30] dark:bg-[#C9A27C] dark:hover:bg-[#DEB887] text-white dark:text-[#1A1A1A] px-5 py-3 rounded-full font-bold text-xs uppercase tracking-widest transition-all shadow-md hover:shadow-lg"
             >
               <Plus className="h-4 w-4" />
-              Tulis Cerita
+              Unggah Puisi / Cerpen
             </Link>
 
             <Link
@@ -132,7 +142,7 @@ export default function Dashboard() {
               className="inline-flex items-center gap-2 bg-white dark:bg-[#1A1A1A] border border-[#8B5E3C]/40 dark:border-[#C9A27C]/40 text-[#8B5E3C] dark:text-[#C9A27C] hover:bg-[#8B5E3C] hover:text-white dark:hover:bg-[#C9A27C] dark:hover:text-[#1A1A1A] px-5 py-3 rounded-full font-bold text-xs uppercase tracking-widest transition-all shadow-sm"
             >
               <Palette className="h-4 w-4" />
-              {isEditorOrAdmin(currentUser) ? 'Tulis Artikel Seni' : 'Ajukan Artikel Seni'}
+              Unggah Artikel Seni
             </Link>
 
             {isEditorOrAdmin(currentUser) && (
@@ -158,17 +168,17 @@ export default function Dashboard() {
         </div>
 
         {/* Stats Blocks */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-12">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-10">
           <div className="bg-white dark:bg-[#1A1A1A] border border-stone-100 dark:border-stone-800 p-6 rounded-2xl shadow-sm flex items-center gap-4">
             <div className="p-3 bg-stone-50 dark:bg-[#151515] rounded-xl text-stone-600 dark:text-stone-400">
               <FileText className="h-6 w-6" />
             </div>
             <div>
               <span className="block text-2xl font-bold font-sans text-stone-900 dark:text-stone-100">
-                {myPoems.length}
+                {allWorks.length}
               </span>
               <span className="text-xs text-stone-500 uppercase tracking-widest font-bold">
-                Total Cerita
+                Total Karya
               </span>
             </div>
           </div>
@@ -179,41 +189,49 @@ export default function Dashboard() {
             </div>
             <div>
               <span className="block text-2xl font-bold font-sans text-stone-900 dark:text-stone-100">
-                {publishedArtCount}
+                {acceptedCount}
               </span>
               <span className="text-xs text-stone-500 uppercase tracking-widest font-bold">
-                Artikel Seni Terbit
+                Accepted / Posted
               </span>
             </div>
           </div>
 
           <div className="bg-white dark:bg-[#1A1A1A] border border-stone-100 dark:border-stone-800 p-6 rounded-2xl shadow-sm flex items-center gap-4">
             <div className="p-3 bg-amber-50 dark:bg-amber-950/30 rounded-xl text-amber-600 dark:text-amber-400">
-              <Palette className="h-6 w-6" />
+              <Clock className="h-6 w-6" />
             </div>
             <div>
               <span className="block text-2xl font-bold font-sans text-stone-900 dark:text-stone-100">
-                {pendingArtCount}
+                {activeModerationCount}
               </span>
               <span className="text-xs text-stone-500 uppercase tracking-widest font-bold">
-                Menunggu Review
+                Pending / In Review
               </span>
             </div>
           </div>
 
           <div className="bg-white dark:bg-[#1A1A1A] border border-stone-100 dark:border-stone-800 p-6 rounded-2xl shadow-sm flex items-center gap-4">
-            <div className="p-3 bg-stone-50 dark:bg-[#151515] rounded-xl text-stone-400">
-              <Clock className="h-6 w-6" />
+            <div className="p-3 bg-rose-50 dark:bg-rose-950/30 rounded-xl text-rose-500 dark:text-rose-400">
+              <XCircle className="h-6 w-6" />
             </div>
             <div>
               <span className="block text-2xl font-bold font-sans text-stone-900 dark:text-stone-100">
-                {totalDraftCount}
+                {declinedOrDraftCount}
               </span>
               <span className="text-xs text-stone-500 uppercase tracking-widest font-bold">
-                Total Draf
+                Declined / Draf
               </span>
             </div>
           </div>
+        </div>
+
+        {/* Info Banner */}
+        <div className="mb-8 bg-white dark:bg-[#1A1A1A] border border-stone-200 dark:border-stone-800 rounded-2xl px-5 py-3.5 flex items-start gap-3 text-xs text-stone-600 dark:text-stone-300">
+          <Info className="w-4 h-4 text-[#8B5E3C] dark:text-[#C9A27C] shrink-0 mt-0.5" />
+          <span>
+            <strong>Alur Moderasi Karya:</strong> Setelah Anda mengunggah karya (<strong>Pending</strong>), Editor akan meninjau karya Anda (<strong>In Review</strong>), lalu Admin memberikan keputusan akhir <strong>Accepted / Posted</strong> (tayang publik) atau <strong>Declined</strong>.
+          </span>
         </div>
 
         {/* Tabs */}
@@ -227,7 +245,7 @@ export default function Dashboard() {
             }`}
           >
             <FileText className="w-4 h-4" />
-            Cerita Saya ({myPoems.length})
+            Puisi &amp; Cerpen Saya ({myPoems.length})
           </button>
 
           <button
@@ -243,84 +261,104 @@ export default function Dashboard() {
           </button>
         </div>
 
-        {/* Tab 1: Cerita Saya */}
+        {/* Tab 1: Puisi & Cerpen Saya */}
         {activeTab === 'poems' && (
           <div className="bg-white dark:bg-[#1A1A1A] rounded-[2rem] border border-stone-100 dark:border-stone-800 shadow-sm overflow-hidden">
             <div className="px-8 py-6 border-b border-stone-100 dark:border-stone-800 bg-stone-50 dark:bg-[#151515] flex justify-between items-center">
               <h2 className="font-serif font-bold text-stone-900 dark:text-stone-100 text-lg">
-                Daftar Cerita Anda
+                Daftar Puisi &amp; Cerpen Anda
               </h2>
             </div>
 
             {myPoems.length > 0 ? (
               <div className="divide-y divide-stone-100 dark:divide-stone-800">
-                {myPoems.map((poem) => (
-                  <div
-                    key={poem.id}
-                    className="p-8 flex flex-col md:flex-row md:items-center md:justify-between gap-6 hover:bg-stone-50/50 dark:hover:bg-[#151515]/30 transition-colors"
-                  >
-                    <div className="flex-grow max-w-3xl">
-                      <div className="flex items-center gap-3 mb-2">
-                        <span
-                          className={`text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full ${
-                            poem.status === 'published'
-                              ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/20 dark:text-emerald-400'
-                              : 'bg-stone-100 text-stone-500 dark:bg-[#151515] dark:text-stone-400'
-                          }`}
-                        >
-                          {poem.status === 'published' ? 'Terbit' : 'Draf'}
-                        </span>
-                        <span className="text-xs text-stone-400">
-                          {new Date(poem.created_at).toLocaleDateString('id-ID', {
-                            day: 'numeric',
-                            month: 'short',
-                            year: 'numeric',
-                          })}
-                        </span>
+                {myPoems.map((poem) => {
+                  const statusMeta = WORK_STATUS_META[poem.status] || WORK_STATUS_META.draft;
+                  return (
+                    <div
+                      key={poem.id}
+                      className="p-8 flex flex-col md:flex-row md:items-start md:justify-between gap-6 hover:bg-stone-50/50 dark:hover:bg-[#151515]/30 transition-colors"
+                    >
+                      <div className="flex-grow max-w-3xl">
+                        <div className="flex flex-wrap items-center gap-2.5 mb-2">
+                          <span className={`text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full ${statusMeta.badgeClass}`}>
+                            {statusMeta.label}
+                          </span>
+                          <span className="text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full bg-[#8B5E3C]/10 dark:bg-[#C9A27C]/10 text-[#8B5E3C] dark:text-[#C9A27C]">
+                            {WORK_TYPE_LABELS[poem.work_type] || 'Puisi'}
+                          </span>
+                          <span className="text-xs text-stone-400">
+                            {new Date(poem.created_at).toLocaleDateString('id-ID', {
+                              day: 'numeric',
+                              month: 'short',
+                              year: 'numeric',
+                            })}
+                          </span>
+                        </div>
+
+                        <h3 className="text-xl font-serif font-bold text-stone-900 dark:text-stone-100 hover:text-[#8B5E3C] dark:hover:text-[#C9A27C] transition-colors mb-2">
+                          <Link to={`/poems/${poem.slug}`}>{poem.title}</Link>
+                        </h3>
+
+                        <p className="text-stone-500 dark:text-stone-400 text-sm italic font-serif line-clamp-1">
+                          &ldquo;{poem.excerpt || 'Tidak ada kutipan...'}&rdquo;
+                        </p>
+
+                        <ModerationStepper status={poem.status} />
+
+                        {poem.review_note && (
+                          <div className="mt-3 inline-flex items-start gap-2 text-xs text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/20 border border-sky-200 dark:border-sky-900/40 px-3.5 py-2 rounded-xl mr-2">
+                            <Info className="w-4 h-4 shrink-0 mt-0.5" />
+                            <span>
+                              <strong>Catatan Editor:</strong> {poem.review_note}
+                            </span>
+                          </div>
+                        )}
+
+                        {poem.decision_note && (
+                          <div className="mt-3 inline-flex items-start gap-2 text-xs text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/40 px-3.5 py-2 rounded-xl">
+                            <MessageSquareWarning className="w-4 h-4 shrink-0 mt-0.5" />
+                            <span>
+                              <strong>Keputusan Admin:</strong> {poem.decision_note}
+                            </span>
+                          </div>
+                        )}
                       </div>
 
-                      <h3 className="text-xl font-serif font-bold text-stone-900 dark:text-stone-100 hover:text-[#8B5E3C] dark:hover:text-[#C9A27C] transition-colors mb-2">
-                        <Link to={`/poems/${poem.slug}`}>{poem.title}</Link>
-                      </h3>
+                      <div className="flex items-center gap-3 flex-shrink-0">
+                        <Link
+                          to={`/dashboard/poems/edit/${poem.slug}`}
+                          className="p-3 bg-stone-50 dark:bg-[#151515] text-stone-600 dark:text-stone-400 hover:bg-[#8B5E3C] hover:text-white dark:hover:bg-[#C9A27C] dark:hover:text-[#1A1A1A] rounded-full transition-all border border-stone-200 dark:border-stone-800 shadow-sm"
+                          title="Edit Karya"
+                        >
+                          <Edit2 className="h-4 w-4" />
+                        </Link>
 
-                      <p className="text-stone-500 dark:text-stone-400 text-sm italic font-serif line-clamp-1">
-                        &ldquo;{poem.excerpt || 'Tidak ada kutipan...'}&rdquo;
-                      </p>
+                        <button
+                          onClick={() => handleDeletePoem(poem.id)}
+                          className="p-3 bg-stone-50 dark:bg-[#151515] text-stone-400 hover:bg-red-500 hover:text-white rounded-full transition-all border border-stone-200 dark:border-stone-800 shadow-sm cursor-pointer"
+                          title="Hapus"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
                     </div>
-
-                    <div className="flex items-center gap-3 flex-shrink-0">
-                      <Link
-                        to={`/dashboard/poems/edit/${poem.slug}`}
-                        className="p-3 bg-stone-50 dark:bg-[#151515] text-stone-600 dark:text-stone-400 hover:bg-[#8B5E3C] hover:text-white dark:hover:bg-[#C9A27C] dark:hover:text-[#1A1A1A] rounded-full transition-all border border-stone-200 dark:border-stone-800 shadow-sm"
-                        title="Edit Cerita"
-                      >
-                        <Edit2 className="h-4 w-4" />
-                      </Link>
-
-                      <button
-                        onClick={() => handleDeletePoem(poem.id)}
-                        className="p-3 bg-stone-50 dark:bg-[#151515] text-stone-400 hover:bg-red-500 hover:text-white rounded-full transition-all border border-stone-200 dark:border-stone-800 shadow-sm cursor-pointer"
-                        title="Hapus"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <div className="p-16 text-center">
                 <p className="text-stone-500 dark:text-stone-400 font-serif italic mb-6">
                   {loading
-                    ? 'Memuat daftar cerita...'
-                    : 'Anda belum menulis cerita apapun. Mulailah merangkai karya pertamamu!'}
+                    ? 'Memuat daftar puisi & cerpen...'
+                    : 'Anda belum mengunggah puisi atau cerpen. Mulailah merangkai karya pertamamu!'}
                 </p>
                 {!loading && (
                   <Link
                     to="/dashboard/poems/create"
                     className="inline-flex items-center gap-2 bg-[#8B5E3C] dark:bg-[#C9A27C] text-white dark:text-[#1A1A1A] px-6 py-3 rounded-full font-bold text-xs uppercase tracking-widest shadow-md hover:shadow-lg transition-all"
                   >
-                    Tulis Sekarang
+                    Unggah Sekarang
                   </Link>
                 )}
               </div>
@@ -340,11 +378,11 @@ export default function Dashboard() {
             {myArticles.length > 0 ? (
               <div className="divide-y divide-stone-100 dark:divide-stone-800">
                 {myArticles.map((article) => {
-                  const statusMeta = ART_STATUS_META[article.status] || ART_STATUS_META.draft;
+                  const statusMeta = WORK_STATUS_META[article.status] || WORK_STATUS_META.draft;
                   return (
                     <div
                       key={article.id}
-                      className="p-8 flex flex-col md:flex-row md:items-center md:justify-between gap-6 hover:bg-stone-50/50 dark:hover:bg-[#151515]/30 transition-colors"
+                      className="p-8 flex flex-col md:flex-row md:items-start md:justify-between gap-6 hover:bg-stone-50/50 dark:hover:bg-[#151515]/30 transition-colors"
                     >
                       <div className="flex-grow max-w-3xl">
                         <div className="flex flex-wrap items-center gap-2.5 mb-2">
@@ -373,11 +411,22 @@ export default function Dashboard() {
                           &ldquo;{article.excerpt || 'Tidak ada ringkasan...'}&rdquo;
                         </p>
 
+                        <ModerationStepper status={article.status} />
+
                         {article.review_note && (
+                          <div className="mt-3 inline-flex items-start gap-2 text-xs text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/20 border border-sky-200 dark:border-sky-900/40 px-3.5 py-2 rounded-xl mr-2">
+                            <Info className="w-4 h-4 shrink-0 mt-0.5" />
+                            <span>
+                              <strong>Catatan Editor:</strong> {article.review_note}
+                            </span>
+                          </div>
+                        )}
+
+                        {article.decision_note && (
                           <div className="mt-3 inline-flex items-start gap-2 text-xs text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/40 px-3.5 py-2 rounded-xl">
                             <MessageSquareWarning className="w-4 h-4 shrink-0 mt-0.5" />
                             <span>
-                              <strong>Catatan Editor:</strong> {article.review_note}
+                              <strong>Keputusan Admin:</strong> {article.decision_note}
                             </span>
                           </div>
                         )}
@@ -416,7 +465,7 @@ export default function Dashboard() {
                     to="/dashboard/art-articles/create"
                     className="inline-flex items-center gap-2 bg-[#8B5E3C] dark:bg-[#C9A27C] text-white dark:text-[#1A1A1A] px-6 py-3 rounded-full font-bold text-xs uppercase tracking-widest shadow-md hover:shadow-lg transition-all"
                   >
-                    {isEditorOrAdmin(currentUser) ? 'Tulis Artikel Seni' : 'Ajukan Artikel Seni'}
+                    Unggah Artikel Seni
                   </Link>
                 )}
               </div>

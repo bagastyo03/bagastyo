@@ -2,19 +2,22 @@ import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
   fetchAllArtArticles,
-  reviewArtArticle,
+  editorReviewArtArticle,
   deleteArtArticle,
   fetchAllPoems,
-  updatePoemStatus,
+  editorReviewPoem,
   deletePoem,
   getCurrentUser,
 } from '../services/api';
 import {
-  ART_STATUS,
-  ART_STATUS_META,
+  WORK_STATUS,
+  WORK_STATUS_META,
+  WORK_TYPE_LABELS,
   ROLE_LABELS,
   ROLE_BADGE_CLASSES,
   normalizeRole,
+  normalizeWorkStatus,
+  isAdmin,
 } from '../utils/permissions';
 import {
   ShieldCheck,
@@ -22,23 +25,25 @@ import {
   BookOpen,
   Clock,
   CheckCircle,
-  AlertTriangle,
+  Eye,
   Edit2,
   Trash2,
   Plus,
-  Check,
+  Send,
   XCircle,
+  Info,
   MessageSquareWarning,
+  Users,
 } from 'lucide-react';
 
 export default function EditorPanel() {
   const [currentUser] = useState(getCurrentUser());
   const [activeTab, setActiveTab] = useState('articles');
-  const [statusFilter, setStatusFilter] = useState(ART_STATUS.PENDING_REVIEW);
+  const [statusFilter, setStatusFilter] = useState(WORK_STATUS.PENDING);
   const [articles, setArticles] = useState([]);
   const [poems, setPoems] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [rejectingId, setRejectingId] = useState(null);
+  const [reviewingKey, setReviewingKey] = useState(null); // "art-1" | "poem-2"
   const [reviewNote, setReviewNote] = useState('');
   const [feedback, setFeedback] = useState('');
 
@@ -67,35 +72,30 @@ export default function EditorPanel() {
     setTimeout(() => setFeedback(''), 3500);
   };
 
-  const handleApproveArticle = async (article) => {
-    try {
-      await reviewArtArticle(article.id, ART_STATUS.PUBLISHED, '');
-      await loadData();
-      showFeedback(`Artikel "${article.title}" disetujui dan diterbitkan.`);
-    } catch (err) {
-      alert(err.message || 'Gagal menyetujui artikel.');
+  const handleOpenReview = (key, existingNote = '') => {
+    if (reviewingKey === key) {
+      setReviewingKey(null);
+      setReviewNote('');
+    } else {
+      setReviewingKey(key);
+      setReviewNote(existingNote || '');
     }
   };
 
-  const handleOpenReject = (article) => {
-    setRejectingId(article.id);
-    setReviewNote(article.review_note || '');
-  };
-
-  const handleSubmitReject = async (e, article) => {
+  const handleSubmitReview = async (e, kind, item) => {
     e.preventDefault();
-    if (!reviewNote.trim()) {
-      alert('Tuliskan catatan revisi agar penulis tahu bagian yang perlu diperbaiki.');
-      return;
-    }
     try {
-      await reviewArtArticle(article.id, ART_STATUS.REJECTED, reviewNote.trim());
-      setRejectingId(null);
+      if (kind === 'article') {
+        await editorReviewArtArticle(item.id, reviewNote.trim());
+      } else {
+        await editorReviewPoem(item.id, reviewNote.trim());
+      }
+      setReviewingKey(null);
       setReviewNote('');
       await loadData();
-      showFeedback(`Catatan revisi dikirim ke penulis untuk "${article.title}".`);
+      showFeedback(`"${item.title}" ditandai In Review dan diteruskan ke Admin.`);
     } catch (err) {
-      alert(err.message || 'Gagal mengirim catatan revisi.');
+      alert(err.message || 'Gagal memproses tinjauan karya.');
     }
   };
 
@@ -110,36 +110,171 @@ export default function EditorPanel() {
     }
   };
 
-  const handleTogglePoemStatus = async (poem) => {
-    const nextStatus = poem.status === 'published' ? 'draft' : 'published';
-    try {
-      await updatePoemStatus(poem.id, nextStatus);
-      await loadData();
-      showFeedback(`Cerita "${poem.title}" diubah ke ${nextStatus === 'published' ? 'Terbit' : 'Draf'}.`);
-    } catch (err) {
-      alert(err.message || 'Gagal mengubah status cerita.');
-    }
-  };
-
   const handleDeletePoem = async (poem) => {
-    if (!window.confirm(`Hapus cerita "${poem.title}"?`)) return;
+    if (!window.confirm(`Hapus karya "${poem.title}"?`)) return;
     try {
       await deletePoem(poem.id);
       await loadData();
-      showFeedback(`Cerita "${poem.title}" telah dihapus.`);
+      showFeedback(`Karya "${poem.title}" telah dihapus.`);
     } catch (err) {
-      alert(err.message || 'Gagal menghapus cerita.');
+      alert(err.message || 'Gagal menghapus karya.');
     }
   };
 
-  const pendingCount = articles.filter((a) => a.status === ART_STATUS.PENDING_REVIEW).length;
-  const publishedArtCount = articles.filter((a) => a.status === ART_STATUS.PUBLISHED).length;
-  const rejectedArtCount = articles.filter((a) => a.status === ART_STATUS.REJECTED).length;
+  const allItems = [...articles, ...poems];
+  const pendingTotal = allItems.filter((i) => normalizeWorkStatus(i.status) === WORK_STATUS.PENDING).length;
+  const inReviewTotal = allItems.filter((i) => normalizeWorkStatus(i.status) === WORK_STATUS.IN_REVIEW).length;
+  const acceptedTotal = allItems.filter((i) => normalizeWorkStatus(i.status) === WORK_STATUS.ACCEPTED).length;
+  const declinedTotal = allItems.filter((i) => normalizeWorkStatus(i.status) === WORK_STATUS.DECLINED).length;
 
-  const filteredArticles =
-    statusFilter === 'all' ? articles : articles.filter((a) => a.status === statusFilter);
+  const filterList = (list) =>
+    statusFilter === 'all'
+      ? list
+      : list.filter((item) => normalizeWorkStatus(item.status) === statusFilter);
 
+  const filteredArticles = filterList(articles);
+  const filteredPoems = filterList(poems);
   const userRole = normalizeRole(currentUser?.role);
+
+  const renderWorkCard = (item, kind) => {
+    const isArt = kind === 'article';
+    const key = `${kind}-${item.id}`;
+    const normStatus = normalizeWorkStatus(item.status);
+    const statusMeta = WORK_STATUS_META[normStatus] || WORK_STATUS_META.draft;
+    const isReviewing = reviewingKey === key;
+    const detailPath = isArt ? `/art-articles/${item.slug}` : `/poems/${item.slug}`;
+    const editPath = isArt ? `/dashboard/art-articles/edit/${item.slug}` : `/dashboard/poems/edit/${item.slug}`;
+
+    return (
+      <div
+        key={key}
+        className="p-8 hover:bg-stone-50/50 dark:hover:bg-[#151515]/30 transition-colors"
+      >
+        <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-6">
+          <div className="flex-grow max-w-3xl">
+            <div className="flex flex-wrap items-center gap-2 mb-2.5">
+              <span className={`text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full ${statusMeta.badgeClass}`}>
+                {statusMeta.label}
+              </span>
+              <span className="text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full bg-[#8B5E3C]/10 dark:bg-[#C9A27C]/10 text-[#8B5E3C] dark:text-[#C9A27C]">
+                {isArt ? item.category?.name || 'Artikel Seni' : WORK_TYPE_LABELS[item.work_type] || 'Puisi'}
+              </span>
+              <span className="text-xs text-stone-400">
+                &bull; Penulis: <strong className="text-stone-600 dark:text-stone-300">{item.writer?.name || 'Pengguna'}</strong>
+              </span>
+              <span className="text-xs text-stone-400">
+                &bull;{' '}
+                {new Date(item.created_at).toLocaleDateString('id-ID', {
+                  day: 'numeric',
+                  month: 'short',
+                  year: 'numeric',
+                })}
+              </span>
+            </div>
+
+            <h3 className="text-xl font-serif font-bold text-stone-900 dark:text-stone-100 hover:text-[#8B5E3C] dark:hover:text-[#C9A27C] transition-colors mb-2">
+              <Link to={detailPath}>{item.title}</Link>
+            </h3>
+
+            <p className="text-stone-500 dark:text-stone-400 text-sm italic font-serif line-clamp-2">
+              &ldquo;{item.excerpt || 'Tidak ada ringkasan...'}&rdquo;
+            </p>
+
+            {item.review_note && (
+              <div className="mt-3 inline-flex items-start gap-2 text-xs text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/20 border border-sky-200 dark:border-sky-900/40 px-3.5 py-2 rounded-xl mr-2">
+                <Info className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>
+                  <strong>Catatan Editor ({item.reviewer?.name || 'Editor'}):</strong> {item.review_note}
+                </span>
+              </div>
+            )}
+
+            {item.decision_note && (
+              <div className="mt-3 inline-flex items-start gap-2 text-xs text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/40 px-3.5 py-2 rounded-xl">
+                <MessageSquareWarning className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>
+                  <strong>Keputusan Admin ({item.approver?.name || 'Admin'}):</strong> {item.decision_note}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
+            <Link
+              to={detailPath}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-stone-50 dark:bg-[#151515] text-stone-700 dark:text-stone-200 border border-stone-200 dark:border-stone-700 hover:border-[#8B5E3C] text-xs font-bold uppercase tracking-wider transition-colors"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              Baca
+            </Link>
+
+            {normStatus !== WORK_STATUS.ACCEPTED && (
+              <button
+                onClick={() => handleOpenReview(key, item.review_note)}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" />
+                {isReviewing
+                  ? 'Batal'
+                  : normStatus === WORK_STATUS.IN_REVIEW
+                  ? 'Perbarui Catatan Review'
+                  : 'Tinjau -> In Review'}
+              </button>
+            )}
+
+            <Link
+              to={editPath}
+              className="p-2.5 bg-stone-50 dark:bg-[#151515] text-stone-600 dark:text-stone-400 hover:bg-[#8B5E3C] hover:text-white dark:hover:bg-[#C9A27C] dark:hover:text-[#1A1A1A] rounded-full transition-all border border-stone-200 dark:border-stone-800 shadow-sm"
+              title="Edit Karya"
+            >
+              <Edit2 className="h-4 w-4" />
+            </Link>
+
+            <button
+              onClick={() => (isArt ? handleDeleteArticle(item) : handleDeletePoem(item))}
+              className="p-2.5 bg-stone-50 dark:bg-[#151515] text-stone-400 hover:bg-red-500 hover:text-white rounded-full transition-all border border-stone-200 dark:border-stone-800 shadow-sm cursor-pointer"
+              title="Hapus Karya"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {isReviewing && (
+          <form
+            onSubmit={(e) => handleSubmitReview(e, kind, item)}
+            className="mt-5 p-4 rounded-2xl bg-sky-50/70 dark:bg-sky-950/10 border border-sky-200 dark:border-sky-900/40 space-y-3"
+          >
+            <label className="block text-xs font-bold uppercase tracking-widest text-sky-900 dark:text-sky-200">
+              Catatan Tinjauan Editor (Opsional — untuk Admin &amp; Penulis)
+            </label>
+            <textarea
+              value={reviewNote}
+              onChange={(e) => setReviewNote(e.target.value)}
+              rows={2}
+              placeholder="Contoh: Bahasa rapi, tema sesuai, direkomendasikan untuk di-ACC Admin..."
+              className="w-full bg-white dark:bg-[#151515] border border-sky-200 dark:border-stone-800 rounded-xl px-4 py-2.5 text-sm text-[#1A1A1A] dark:text-[#EAEAEA] focus:outline-none focus:border-sky-600"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setReviewingKey(null)}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-stone-600 dark:text-stone-300 bg-white dark:bg-[#151515] border border-stone-200 dark:border-stone-800 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2 rounded-xl text-xs font-bold uppercase tracking-wider text-white bg-sky-600 hover:bg-sky-700 cursor-pointer"
+              >
+                Tandai In Review &amp; Teruskan ke Admin
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="min-h-screen bg-stone-50 dark:bg-[#0A0A0A] py-12 transition-colors duration-300">
@@ -150,7 +285,7 @@ export default function EditorPanel() {
           <div>
             <div className="flex items-center gap-3 mb-2">
               <h1 className="text-3xl font-serif font-bold text-stone-900 dark:text-stone-100">
-                Panel Kurasi Editor
+                Panel Tinjauan Editor
               </h1>
               <span
                 className={`text-[10px] font-bold uppercase tracking-widest px-3 py-1 rounded-full border ${
@@ -161,17 +296,28 @@ export default function EditorPanel() {
               </span>
             </div>
             <p className="text-stone-500 dark:text-stone-400 text-sm">
-              Tinjau pengajuan Artikel Seni dari pengguna, berikan catatan revisi, dan moderasi Cerita publik.
+              Baca dan tinjau karya Pengguna (<strong>Pending → In Review</strong>) sebelum keputusan akhir <strong>ACC / Declined</strong> oleh Admin.
             </p>
           </div>
 
-          <Link
-            to="/dashboard/art-articles/create"
-            className="inline-flex items-center gap-2 bg-[#8B5E3C] hover:bg-[#704B30] dark:bg-[#C9A27C] dark:hover:bg-[#DEB887] text-white dark:text-[#1A1A1A] px-6 py-3 rounded-full font-bold text-xs uppercase tracking-widest transition-all shadow-md hover:shadow-lg"
-          >
-            <Plus className="h-4 w-4" />
-            Tulis Artikel Seni
-          </Link>
+          <div className="flex flex-wrap gap-3">
+            {isAdmin(currentUser) && (
+              <Link
+                to="/admin"
+                className="inline-flex items-center gap-2 bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-800/50 text-purple-700 dark:text-purple-300 px-5 py-3 rounded-full font-bold text-xs uppercase tracking-widest"
+              >
+                <Users className="h-4 w-4" />
+                Keputusan Admin
+              </Link>
+            )}
+            <Link
+              to="/dashboard/art-articles/create"
+              className="inline-flex items-center gap-2 bg-[#8B5E3C] hover:bg-[#704B30] dark:bg-[#C9A27C] dark:hover:bg-[#DEB887] text-white dark:text-[#1A1A1A] px-6 py-3 rounded-full font-bold text-xs uppercase tracking-widest transition-all shadow-md"
+            >
+              <Plus className="h-4 w-4" />
+              Tulis Artikel Seni
+            </Link>
+          </div>
         </div>
 
         {feedback && (
@@ -189,10 +335,24 @@ export default function EditorPanel() {
             </div>
             <div>
               <span className="block text-2xl font-bold font-sans text-stone-900 dark:text-stone-100">
-                {pendingCount}
+                {pendingTotal}
               </span>
               <span className="text-xs text-stone-500 uppercase tracking-widest font-bold">
-                Menunggu Review
+                Pending (Antrean)
+              </span>
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-[#1A1A1A] border border-stone-100 dark:border-stone-800 p-6 rounded-2xl shadow-sm flex items-center gap-4">
+            <div className="p-3 bg-sky-50 dark:bg-sky-950/30 rounded-xl text-sky-600 dark:text-sky-400">
+              <ShieldCheck className="h-6 w-6" />
+            </div>
+            <div>
+              <span className="block text-2xl font-bold font-sans text-stone-900 dark:text-stone-100">
+                {inReviewTotal}
+              </span>
+              <span className="text-xs text-stone-500 uppercase tracking-widest font-bold">
+                In Review (Admin)
               </span>
             </div>
           </div>
@@ -203,45 +363,31 @@ export default function EditorPanel() {
             </div>
             <div>
               <span className="block text-2xl font-bold font-sans text-stone-900 dark:text-stone-100">
-                {publishedArtCount}
+                {acceptedTotal}
               </span>
               <span className="text-xs text-stone-500 uppercase tracking-widest font-bold">
-                Artikel Terbit
+                Accepted / Posted
               </span>
             </div>
           </div>
 
           <div className="bg-white dark:bg-[#1A1A1A] border border-stone-100 dark:border-stone-800 p-6 rounded-2xl shadow-sm flex items-center gap-4">
             <div className="p-3 bg-rose-50 dark:bg-rose-950/30 rounded-xl text-rose-600 dark:text-rose-400">
-              <AlertTriangle className="h-6 w-6" />
+              <XCircle className="h-6 w-6" />
             </div>
             <div>
               <span className="block text-2xl font-bold font-sans text-stone-900 dark:text-stone-100">
-                {rejectedArtCount}
+                {declinedTotal}
               </span>
               <span className="text-xs text-stone-500 uppercase tracking-widest font-bold">
-                Perlu Revisi
-              </span>
-            </div>
-          </div>
-
-          <div className="bg-white dark:bg-[#1A1A1A] border border-stone-100 dark:border-stone-800 p-6 rounded-2xl shadow-sm flex items-center gap-4">
-            <div className="p-3 bg-stone-50 dark:bg-[#151515] rounded-xl text-[#8B5E3C] dark:text-[#C9A27C]">
-              <BookOpen className="h-6 w-6" />
-            </div>
-            <div>
-              <span className="block text-2xl font-bold font-sans text-stone-900 dark:text-stone-100">
-                {poems.length}
-              </span>
-              <span className="text-xs text-stone-500 uppercase tracking-widest font-bold">
-                Total Cerita
+                Declined
               </span>
             </div>
           </div>
         </div>
 
         {/* Main Tabs */}
-        <div className="flex flex-wrap gap-3 mb-8">
+        <div className="flex flex-wrap gap-3 mb-6">
           <button
             onClick={() => setActiveTab('articles')}
             className={`inline-flex items-center gap-2 px-6 py-3 rounded-full text-xs font-bold uppercase tracking-widest transition-all cursor-pointer ${
@@ -251,12 +397,7 @@ export default function EditorPanel() {
             }`}
           >
             <Palette className="w-4 h-4" />
-            Kurasi Artikel Seni
-            {pendingCount > 0 && (
-              <span className="ml-1 px-2 py-0.5 rounded-full bg-amber-400 text-[#1A1A1A] text-[10px] font-bold">
-                {pendingCount}
-              </span>
-            )}
+            Artikel Seni ({articles.length})
           </button>
 
           <button
@@ -267,268 +408,64 @@ export default function EditorPanel() {
                 : 'bg-white dark:bg-[#1A1A1A] text-stone-600 dark:text-stone-400 border border-stone-200 dark:border-stone-800'
             }`}
           >
-            <ShieldCheck className="w-4 h-4" />
-            Moderasi Cerita ({poems.length})
+            <BookOpen className="w-4 h-4" />
+            Puisi &amp; Cerpen ({poems.length})
           </button>
         </div>
 
-        {/* Tab 1: Art Articles Curation */}
-        {activeTab === 'articles' && (
-          <div className="bg-white dark:bg-[#1A1A1A] rounded-[2rem] border border-stone-100 dark:border-stone-800 shadow-sm overflow-hidden">
-            <div className="px-8 py-5 border-b border-stone-100 dark:border-stone-800 bg-stone-50 dark:bg-[#151515] flex flex-wrap items-center justify-between gap-4">
-              <h2 className="font-serif font-bold text-stone-900 dark:text-stone-100 text-lg">
-                Daftar Pengajuan &amp; Artikel Seni
-              </h2>
-              <div className="flex flex-wrap gap-2">
-                {[
-                  { key: ART_STATUS.PENDING_REVIEW, label: `Menunggu Review (${pendingCount})` },
-                  { key: 'all', label: `Semua (${articles.length})` },
-                  { key: ART_STATUS.PUBLISHED, label: `Terbit (${publishedArtCount})` },
-                  { key: ART_STATUS.REJECTED, label: `Perlu Revisi (${rejectedArtCount})` },
-                  { key: ART_STATUS.DRAFT, label: 'Draf' },
-                ].map((f) => (
-                  <button
-                    key={f.key}
-                    onClick={() => setStatusFilter(f.key)}
-                    className={`px-3.5 py-1.5 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
-                      statusFilter === f.key
-                        ? 'bg-[#8B5E3C] text-white dark:bg-[#C9A27C] dark:text-[#1A1A1A]'
-                        : 'bg-white dark:bg-[#1A1A1A] text-stone-600 dark:text-stone-400 border border-stone-200 dark:border-stone-800'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
+        {/* Shared Card List */}
+        <div className="bg-white dark:bg-[#1A1A1A] rounded-[2rem] border border-stone-100 dark:border-stone-800 shadow-sm overflow-hidden">
+          <div className="px-8 py-5 border-b border-stone-100 dark:border-stone-800 bg-stone-50 dark:bg-[#151515] flex flex-wrap items-center justify-between gap-4">
+            <h2 className="font-serif font-bold text-stone-900 dark:text-stone-100 text-lg">
+              {activeTab === 'articles' ? 'Tinjauan Artikel Seni' : 'Tinjauan Puisi & Cerpen'}
+            </h2>
+            <div className="flex flex-wrap gap-2">
+              {[
+                { key: WORK_STATUS.PENDING, label: 'Pending' },
+                { key: WORK_STATUS.IN_REVIEW, label: 'In Review' },
+                { key: WORK_STATUS.ACCEPTED, label: 'Accepted / Posted' },
+                { key: WORK_STATUS.DECLINED, label: 'Declined' },
+                { key: 'all', label: 'Semua' },
+              ].map((f) => (
+                <button
+                  key={f.key}
+                  onClick={() => setStatusFilter(f.key)}
+                  className={`px-3.5 py-1.5 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
+                    statusFilter === f.key
+                      ? 'bg-[#8B5E3C] text-white dark:bg-[#C9A27C] dark:text-[#1A1A1A]'
+                      : 'bg-white dark:bg-[#1A1A1A] text-stone-600 dark:text-stone-400 border border-stone-200 dark:border-stone-800'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
             </div>
+          </div>
 
-            {filteredArticles.length > 0 ? (
+          {activeTab === 'articles' ? (
+            filteredArticles.length > 0 ? (
               <div className="divide-y divide-stone-100 dark:divide-stone-800">
-                {filteredArticles.map((article) => {
-                  const statusMeta = ART_STATUS_META[article.status] || ART_STATUS_META.draft;
-                  const isRejecting = rejectingId === article.id;
-
-                  return (
-                    <div
-                      key={article.id}
-                      className="p-8 hover:bg-stone-50/50 dark:hover:bg-[#151515]/30 transition-colors"
-                    >
-                      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
-                        <div className="flex-grow max-w-3xl">
-                          <div className="flex flex-wrap items-center gap-2 mb-2.5">
-                            <span
-                              className={`text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full ${statusMeta.badgeClass}`}
-                            >
-                              {statusMeta.label}
-                            </span>
-                            <span className="text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full bg-[#8B5E3C]/10 dark:bg-[#C9A27C]/10 text-[#8B5E3C] dark:text-[#C9A27C]">
-                              {article.category?.name || 'Artikel Seni'}
-                            </span>
-                            {article.art_medium && (
-                              <span className="text-[10px] font-bold uppercase tracking-widest text-stone-400">
-                                {article.art_medium}
-                              </span>
-                            )}
-                            <span className="text-xs text-stone-400">
-                              &bull; Penulis: <strong className="text-stone-600 dark:text-stone-300">{article.writer?.name || 'Penulis'}</strong>
-                            </span>
-                            <span className="text-xs text-stone-400">
-                              &bull;{' '}
-                              {new Date(article.created_at).toLocaleDateString('id-ID', {
-                                day: 'numeric',
-                                month: 'short',
-                                year: 'numeric',
-                              })}
-                            </span>
-                          </div>
-
-                          <h3 className="text-xl font-serif font-bold text-stone-900 dark:text-stone-100 hover:text-[#8B5E3C] dark:hover:text-[#C9A27C] transition-colors mb-2">
-                            <Link to={`/art-articles/${article.slug}`}>{article.title}</Link>
-                          </h3>
-
-                          <p className="text-stone-500 dark:text-stone-400 text-sm italic font-serif line-clamp-2">
-                            &ldquo;{article.excerpt || 'Tidak ada ringkasan...'}&rdquo;
-                          </p>
-
-                          {article.review_note && (
-                            <div className="mt-3 inline-flex items-start gap-2 text-xs text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/40 px-3.5 py-2 rounded-xl">
-                              <MessageSquareWarning className="w-4 h-4 shrink-0 mt-0.5" />
-                              <span>
-                                <strong>Catatan Revisi:</strong> {article.review_note}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
-                          {article.status !== ART_STATUS.PUBLISHED && (
-                            <button
-                              onClick={() => handleApproveArticle(article)}
-                              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
-                            >
-                              <Check className="w-3.5 h-3.5" />
-                              Setujui &amp; Terbitkan
-                            </button>
-                          )}
-
-                          <button
-                            onClick={() => (isRejecting ? setRejectingId(null) : handleOpenReject(article))}
-                            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-900/40 hover:bg-amber-100 text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
-                          >
-                            <XCircle className="w-3.5 h-3.5" />
-                            {isRejecting ? 'Batal Revisi' : 'Minta Revisi'}
-                          </button>
-
-                          <Link
-                            to={`/dashboard/art-articles/edit/${article.slug}`}
-                            className="p-2.5 bg-stone-50 dark:bg-[#151515] text-stone-600 dark:text-stone-400 hover:bg-[#8B5E3C] hover:text-white dark:hover:bg-[#C9A27C] dark:hover:text-[#1A1A1A] rounded-full transition-all border border-stone-200 dark:border-stone-800 shadow-sm"
-                            title="Edit Artikel"
-                          >
-                            <Edit2 className="h-4 w-4" />
-                          </Link>
-
-                          <button
-                            onClick={() => handleDeleteArticle(article)}
-                            className="p-2.5 bg-stone-50 dark:bg-[#151515] text-stone-400 hover:bg-red-500 hover:text-white rounded-full transition-all border border-stone-200 dark:border-stone-800 shadow-sm cursor-pointer"
-                            title="Hapus Artikel"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </div>
-                      </div>
-
-                      {isRejecting && (
-                        <form
-                          onSubmit={(e) => handleSubmitReject(e, article)}
-                          className="mt-5 p-4 rounded-2xl bg-amber-50/60 dark:bg-amber-950/10 border border-amber-200 dark:border-amber-900/40 space-y-3"
-                        >
-                          <label className="block text-xs font-bold uppercase tracking-widest text-amber-900 dark:text-amber-200">
-                            Catatan Revisi untuk Penulis
-                          </label>
-                          <textarea
-                            value={reviewNote}
-                            onChange={(e) => setReviewNote(e.target.value)}
-                            rows={2}
-                            placeholder="Jelaskan bagian yang perlu diperbaiki atau dilengkapi sebelum diterbitkan..."
-                            className="w-full bg-white dark:bg-[#151515] border border-amber-200 dark:border-stone-800 rounded-xl px-4 py-2.5 text-sm text-[#1A1A1A] dark:text-[#EAEAEA] focus:outline-none focus:border-[#8B5E3C]"
-                            required
-                          />
-                          <div className="flex justify-end gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setRejectingId(null)}
-                              className="px-4 py-2 rounded-xl text-xs font-bold text-stone-600 dark:text-stone-300 bg-white dark:bg-[#151515] border border-stone-200 dark:border-stone-800 cursor-pointer"
-                            >
-                              Batal
-                            </button>
-                            <button
-                              type="submit"
-                              className="px-5 py-2 rounded-xl text-xs font-bold uppercase tracking-wider text-white bg-rose-600 hover:bg-rose-700 cursor-pointer"
-                            >
-                              Kirim Catatan Revisi
-                            </button>
-                          </div>
-                        </form>
-                      )}
-                    </div>
-                  );
-                })}
+                {filteredArticles.map((article) => renderWorkCard(article, 'article'))}
               </div>
             ) : (
               <div className="p-16 text-center">
                 <p className="text-stone-500 dark:text-stone-400 font-serif italic">
-                  {loading ? 'Memuat antrean kurasi...' : 'Tidak ada artikel seni pada filter status ini.'}
+                  {loading ? 'Memuat antrean tinjauan...' : 'Tidak ada artikel seni pada filter status ini.'}
                 </p>
               </div>
-            )}
-          </div>
-        )}
-
-        {/* Tab 2: Poems Moderation */}
-        {activeTab === 'poems' && (
-          <div className="bg-white dark:bg-[#1A1A1A] rounded-[2rem] border border-stone-100 dark:border-stone-800 shadow-sm overflow-hidden">
-            <div className="px-8 py-6 border-b border-stone-100 dark:border-stone-800 bg-stone-50 dark:bg-[#151515]">
-              <h2 className="font-serif font-bold text-stone-900 dark:text-stone-100 text-lg">
-                Moderasi Seluruh Cerita Pengguna
-              </h2>
+            )
+          ) : filteredPoems.length > 0 ? (
+            <div className="divide-y divide-stone-100 dark:divide-stone-800">
+              {filteredPoems.map((poem) => renderWorkCard(poem, 'poem'))}
             </div>
-
-            {poems.length > 0 ? (
-              <div className="divide-y divide-stone-100 dark:divide-stone-800">
-                {poems.map((poem) => (
-                  <div
-                    key={poem.id}
-                    className="p-8 flex flex-col md:flex-row md:items-center md:justify-between gap-6 hover:bg-stone-50/50 dark:hover:bg-[#151515]/30 transition-colors"
-                  >
-                    <div className="flex-grow max-w-3xl">
-                      <div className="flex flex-wrap items-center gap-2 mb-2">
-                        <span
-                          className={`text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full ${
-                            poem.status === 'published'
-                              ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/20 dark:text-emerald-400'
-                              : 'bg-stone-100 text-stone-500 dark:bg-[#151515] dark:text-stone-400'
-                          }`}
-                        >
-                          {poem.status === 'published' ? 'Terbit' : 'Draf'}
-                        </span>
-                        <span className="text-xs text-stone-400">
-                          Penulis: <strong className="text-stone-600 dark:text-stone-300">{poem.writer?.name || 'Penulis'}</strong>
-                        </span>
-                        <span className="text-xs text-stone-400">
-                          &bull;{' '}
-                          {new Date(poem.created_at).toLocaleDateString('id-ID', {
-                            day: 'numeric',
-                            month: 'short',
-                            year: 'numeric',
-                          })}
-                        </span>
-                      </div>
-
-                      <h3 className="text-xl font-serif font-bold text-stone-900 dark:text-stone-100 hover:text-[#8B5E3C] dark:hover:text-[#C9A27C] transition-colors mb-1">
-                        <Link to={`/poems/${poem.slug}`}>{poem.title}</Link>
-                      </h3>
-                      <p className="text-stone-500 dark:text-stone-400 text-sm italic font-serif line-clamp-1">
-                        &ldquo;{poem.excerpt || 'Tidak ada kutipan...'}&rdquo;
-                      </p>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
-                      <button
-                        onClick={() => handleTogglePoemStatus(poem)}
-                        className="px-4 py-2 rounded-full text-xs font-bold uppercase tracking-wider border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-[#151515] text-stone-700 dark:text-stone-200 hover:border-[#8B5E3C] cursor-pointer"
-                      >
-                        {poem.status === 'published' ? 'Tarik ke Draf' : 'Terbitkan'}
-                      </button>
-
-                      <Link
-                        to={`/dashboard/poems/edit/${poem.slug}`}
-                        className="p-2.5 bg-stone-50 dark:bg-[#151515] text-stone-600 dark:text-stone-400 hover:bg-[#8B5E3C] hover:text-white dark:hover:bg-[#C9A27C] dark:hover:text-[#1A1A1A] rounded-full transition-all border border-stone-200 dark:border-stone-800 shadow-sm"
-                        title="Edit Cerita"
-                      >
-                        <Edit2 className="h-4 w-4" />
-                      </Link>
-
-                      <button
-                        onClick={() => handleDeletePoem(poem)}
-                        className="p-2.5 bg-stone-50 dark:bg-[#151515] text-stone-400 hover:bg-red-500 hover:text-white rounded-full transition-all border border-stone-200 dark:border-stone-800 shadow-sm cursor-pointer"
-                        title="Hapus Cerita"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="p-16 text-center">
-                <p className="text-stone-500 dark:text-stone-400 font-serif italic">
-                  Belum ada cerita dari pengguna.
-                </p>
-              </div>
-            )}
-          </div>
-        )}
-
+          ) : (
+            <div className="p-16 text-center">
+              <p className="text-stone-500 dark:text-stone-400 font-serif italic">
+                {loading ? 'Memuat antrean tinjauan...' : 'Tidak ada puisi atau cerpen pada filter status ini.'}
+              </p>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { fetchPublishedPoems, fetchCategories } from '../services/api';
+import { WORK_TYPE_LABELS } from '../utils/permissions';
 import { Heart, Eye, Search } from 'lucide-react';
 
 export default function PoemList() {
@@ -98,9 +99,14 @@ export default function PoemList() {
               >
                 <div className="relative z-10">
                   <div className="flex items-center justify-between mb-5">
-                    <span className="text-[10px] font-bold uppercase tracking-widest bg-[#8B5E3C]/10 dark:bg-[#C9A27C]/10 text-[#8B5E3C] dark:text-[#C9A27C] px-3 py-1 rounded-full">
-                      {poem.category?.name || 'Kategori'}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[10px] font-bold uppercase tracking-widest bg-[#8B5E3C]/10 dark:bg-[#C9A27C]/10 text-[#8B5E3C] dark:text-[#C9A27C] px-3 py-1 rounded-full">
+                        {WORK_TYPE_LABELS[poem.work_type] || 'Puisi'}
+                      </span>
+                      <span className="text-[10px] font-bold uppercase tracking-widest bg-stone-100 dark:bg-[#151515] text-stone-600 dark:text-stone-300 px-3 py-1 rounded-full">
+                        {poem.category?.name || 'Kategori'}
+                      </span>
+                    </div>
                     <span className="text-[10px] text-stone-400 font-bold uppercase tracking-widest">
                       {new Date(poem.published_at || poem.created_at).toLocaleDateString('id-ID', {
                         day: 'numeric',

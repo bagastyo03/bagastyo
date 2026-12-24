@@ -281,13 +281,14 @@ export async function fetchPoemBySlug(slug) {
   return request(`/poems/${encodeURIComponent(slug)}`);
 }
 
-export async function createPoem({ title, category_id, excerpt, content, status, coverFile, coverUrl }) {
+export async function createPoem({ title, category_id, work_type, excerpt, content, status, coverFile, coverUrl }) {
   const formData = new FormData();
   formData.append('title', title);
   formData.append('category_id', String(category_id));
+  formData.append('work_type', work_type || 'puisi');
   formData.append('excerpt', excerpt || '');
   formData.append('content', content);
-  formData.append('status', status || 'published');
+  if (status) formData.append('status', status);
   if (coverFile) {
     formData.append('cover_image', coverFile);
   } else if (coverUrl) {
@@ -302,14 +303,15 @@ export async function createPoem({ title, category_id, excerpt, content, status,
   return data.poem;
 }
 
-export async function updatePoem(id, { title, category_id, excerpt, content, status, coverFile, coverUrl }) {
+export async function updatePoem(id, { title, category_id, work_type, excerpt, content, status, coverFile, coverUrl }) {
   const formData = new FormData();
   formData.append('_method', 'PUT');
   formData.append('title', title);
   formData.append('category_id', String(category_id));
+  if (work_type) formData.append('work_type', work_type);
   formData.append('excerpt', excerpt || '');
   formData.append('content', content);
-  formData.append('status', status || 'published');
+  if (status) formData.append('status', status);
   if (coverFile) {
     formData.append('cover_image', coverFile);
   } else if (coverUrl !== undefined) {
@@ -320,6 +322,22 @@ export async function updatePoem(id, { title, category_id, excerpt, content, sta
     method: 'POST',
     body: formData,
     isFormData: true,
+  });
+  return data.poem;
+}
+
+export async function editorReviewPoem(id, review_note = '') {
+  const data = await request(`/editor/poems/${id}/review`, {
+    method: 'POST',
+    body: { review_note },
+  });
+  return data.poem;
+}
+
+export async function adminDecidePoem(id, status, decision_note = '') {
+  const data = await request(`/admin/poems/${id}/decide`, {
+    method: 'POST',
+    body: { status, decision_note },
   });
   return data.poem;
 }
@@ -424,6 +442,22 @@ export async function updateArtArticle(
     method: 'POST',
     body: formData,
     isFormData: true,
+  });
+  return data.article;
+}
+
+export async function editorReviewArtArticle(id, review_note = '') {
+  const data = await request(`/editor/art-articles/${id}/review`, {
+    method: 'POST',
+    body: { review_note },
+  });
+  return data.article;
+}
+
+export async function adminDecideArtArticle(id, status, decision_note = '') {
+  const data = await request(`/admin/art-articles/${id}/decide`, {
+    method: 'POST',
+    body: { status, decision_note },
   });
   return data.article;
 }

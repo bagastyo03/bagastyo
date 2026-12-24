@@ -8,10 +8,11 @@ import {
   getCurrentUser,
 } from '../services/api';
 import {
-  ART_STATUS,
-  ART_STATUS_META,
+  WORK_STATUS_META,
+  isWorkPublic,
   canEditArtArticle,
   isEditorOrAdmin,
+  isAdmin,
 } from '../utils/permissions';
 import { sanitizeHtml } from '../utils/sanitizeHtml';
 import {
@@ -47,7 +48,7 @@ export default function ArtArticleDetail() {
   useEffect(() => {
     fetchArtArticleBySlug(slug)
       .then((loaded) => {
-        if (loaded.status !== ART_STATUS.PUBLISHED && !canEditArtArticle(currentUser, loaded)) {
+        if (!isWorkPublic(loaded.status) && !canEditArtArticle(currentUser, loaded)) {
           navigate('/art-articles');
           return;
         }
@@ -125,8 +126,8 @@ export default function ArtArticleDetail() {
 
   const writerName = article.writer?.name || 'Penulis';
   const categoryName = article.category?.name || 'Artikel Seni';
-  const statusMeta = ART_STATUS_META[article.status] || ART_STATUS_META.draft;
-  const isPublished = article.status === ART_STATUS.PUBLISHED;
+  const statusMeta = WORK_STATUS_META[article.status] || WORK_STATUS_META.draft;
+  const isPublished = isWorkPublic(article.status);
 
   return (
     <article className="bg-[#F8F6F2] dark:bg-[#0F0F0F] min-h-screen pt-8 pb-24 transition-colors duration-300">
@@ -134,12 +135,19 @@ export default function ArtArticleDetail() {
 
         {!focusMode && !isPublished && (
           <div className="mb-6 bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/40 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div className="text-xs text-amber-900 dark:text-amber-200">
-              <span className="font-bold uppercase tracking-wider mr-2">Status: {statusMeta.label}</span>
-              <span>Artikel ini belum tampil di katalog publik.</span>
+            <div className="text-xs text-amber-900 dark:text-amber-200 space-y-1">
+              <p>
+                <span className="font-bold uppercase tracking-wider mr-2">Status: {statusMeta.label}</span>
+                <span>Artikel ini belum tampil di katalog publik.</span>
+              </p>
               {article.review_note && (
-                <p className="mt-1 font-medium text-rose-700 dark:text-rose-300">
+                <p className="font-medium text-sky-700 dark:text-sky-300">
                   Catatan Editor: {article.review_note}
+                </p>
+              )}
+              {article.decision_note && (
+                <p className="font-medium text-rose-700 dark:text-rose-300">
+                  Keputusan Admin: {article.decision_note}
                 </p>
               )}
             </div>
@@ -155,11 +163,11 @@ export default function ArtArticleDetail() {
               )}
               {isEditorOrAdmin(currentUser) && (
                 <Link
-                  to="/editor"
+                  to={isAdmin(currentUser) ? '/admin' : '/editor'}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#8B5E3C] dark:bg-[#C9A27C] text-white dark:text-[#1A1A1A] text-xs font-bold"
                 >
                   <ShieldCheck className="w-3.5 h-3.5" />
-                  Kurasi di Panel Editor
+                  {isAdmin(currentUser) ? 'Putuskan di Admin' : 'Tinjau di Panel Editor'}
                 </Link>
               )}
             </div>

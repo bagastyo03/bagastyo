@@ -6,6 +6,8 @@ import {
   deleteUser,
   fetchAllPoems,
   fetchAllArtArticles,
+  adminDecidePoem,
+  adminDecideArtArticle,
   fetchCategories,
   createCategory,
   updateCategory,
@@ -21,7 +23,10 @@ import {
   ROLES,
   ROLE_LABELS,
   ROLE_BADGE_CLASSES,
-  ART_STATUS,
+  WORK_STATUS,
+  WORK_STATUS_META,
+  WORK_TYPE_LABELS,
+  normalizeWorkStatus,
 } from '../utils/permissions';
 import {
   Users,
@@ -37,16 +42,26 @@ import {
   Edit2,
   Check,
   X,
+  XCircle,
+  Eye,
+  Info,
+  MessageSquareWarning,
 } from 'lucide-react';
 
 export default function AdminPanel() {
   const [currentUser, setCurrentUser] = useState(getCurrentUser());
-  const [activeTab, setActiveTab] = useState('users');
+  const [activeTab, setActiveTab] = useState('approvals');
+  const [statusFilter, setStatusFilter] = useState(WORK_STATUS.IN_REVIEW);
+  const [typeFilter, setTypeFilter] = useState('all');
+
   const [users, setUsers] = useState([]);
   const [poems, setPoems] = useState([]);
   const [articles, setArticles] = useState([]);
   const [poemCategories, setPoemCategories] = useState([]);
   const [artCategories, setArtCategories] = useState([]);
+
+  const [decliningKey, setDecliningKey] = useState(null);
+  const [decisionNote, setDecisionNote] = useState('');
 
   const [newCategoryName, setNewCategoryName] = useState('');
   const [newArtCategoryName, setNewArtCategoryName] = useState('');
@@ -85,6 +100,43 @@ export default function AdminPanel() {
   const notify = (type, text) => {
     setFeedback({ type, text });
     setTimeout(() => setFeedback({ type: '', text: '' }), 4000);
+  };
+
+  const handleAcceptWork = async (work) => {
+    try {
+      if (work._kind === 'article') {
+        await adminDecideArtArticle(work.id, WORK_STATUS.ACCEPTED, '');
+      } else {
+        await adminDecidePoem(work.id, WORK_STATUS.ACCEPTED, '');
+      }
+      setDecliningKey(null);
+      setDecisionNote('');
+      await loadAll();
+      notify('success', `"${work.title}" di-ACC (Accepted / Posted) dan kini tayang.`);
+    } catch (err) {
+      notify('error', err.message || 'Gagal menyetujui karya.');
+    }
+  };
+
+  const handleSubmitDecline = async (e, work) => {
+    e.preventDefault();
+    if (!decisionNote.trim()) {
+      alert('Tuliskan alasan penolakan (Declined) agar Pengguna dapat memperbaiki karyanya.');
+      return;
+    }
+    try {
+      if (work._kind === 'article') {
+        await adminDecideArtArticle(work.id, WORK_STATUS.DECLINED, decisionNote.trim());
+      } else {
+        await adminDecidePoem(work.id, WORK_STATUS.DECLINED, decisionNote.trim());
+      }
+      setDecliningKey(null);
+      setDecisionNote('');
+      await loadAll();
+      notify('success', `"${work.title}" ditolak (Declined) beserta alasan untuk penulis.`);
+    } catch (err) {
+      notify('error', err.message || 'Gagal menolak karya.');
+    }
   };
 
   const handleRoleChange = async (userId, nextRole) => {
@@ -183,10 +235,24 @@ export default function AdminPanel() {
     }
   };
 
+  const allWorks = [
+    ...articles.map((a) => ({ ...a, _kind: 'article', _type: 'artikel_seni', _key: `art-${a.id}` })),
+    ...poems.map((p) => ({ ...p, _kind: 'poem', _type: p.work_type || 'puisi', _key: `poem-${p.id}` })),
+  ].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+
+  const inReviewCount = allWorks.filter((w) => normalizeWorkStatus(w.status) === WORK_STATUS.IN_REVIEW).length;
+  const pendingCount = allWorks.filter((w) => normalizeWorkStatus(w.status) === WORK_STATUS.PENDING).length;
+  const acceptedCount = allWorks.filter((w) => normalizeWorkStatus(w.status) === WORK_STATUS.ACCEPTED).length;
+
+  const filteredWorks = allWorks.filter((w) => {
+    const matchStatus = statusFilter === 'all' || normalizeWorkStatus(w.status) === statusFilter;
+    const matchType = typeFilter === 'all' || w._type === typeFilter;
+    return matchStatus && matchType;
+  });
+
   const adminCount = users.filter((u) => u.role === ROLES.ADMIN).length;
   const editorCount = users.filter((u) => u.role === ROLES.EDITOR).length;
   const userCount = users.filter((u) => u.role === ROLES.USER).length;
-  const pendingReviewCount = articles.filter((a) => a.status === ART_STATUS.PENDING_REVIEW).length;
 
   return (
     <div className="min-h-screen bg-stone-50 dark:bg-[#0A0A0A] py-12 transition-colors duration-300">
@@ -204,7 +270,7 @@ export default function AdminPanel() {
               </span>
             </div>
             <p className="text-stone-500 dark:text-stone-400 text-sm">
-              Kelola hak akses 3 aktor (Admin, Editor, Pengguna) serta kategori Cerita dan Artikel Seni di MySQL.
+              Berikan keputusan akhir karya (<strong>Accepted / Posted</strong> atau <strong>Declined</strong>), kelola role 3 aktor, dan master kategori.
             </p>
           </div>
 
@@ -238,6 +304,48 @@ export default function AdminPanel() {
         {/* Stats Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-10">
           <div className="bg-white dark:bg-[#1A1A1A] border border-stone-100 dark:border-stone-800 p-6 rounded-2xl shadow-sm flex items-center gap-4">
+            <div className="p-3 bg-sky-50 dark:bg-sky-950/30 rounded-xl text-sky-600 dark:text-sky-400">
+              <ShieldCheck className="h-6 w-6" />
+            </div>
+            <div>
+              <span className="block text-2xl font-bold font-sans text-stone-900 dark:text-stone-100">
+                {inReviewCount}
+              </span>
+              <span className="text-xs text-stone-500 uppercase tracking-widest font-bold">
+                Siap Diputuskan (In Review)
+              </span>
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-[#1A1A1A] border border-stone-100 dark:border-stone-800 p-6 rounded-2xl shadow-sm flex items-center gap-4">
+            <div className="p-3 bg-amber-50 dark:bg-amber-950/30 rounded-xl text-amber-600 dark:text-amber-400">
+              <Clock className="h-6 w-6" />
+            </div>
+            <div>
+              <span className="block text-2xl font-bold font-sans text-stone-900 dark:text-stone-100">
+                {pendingCount}
+              </span>
+              <span className="text-xs text-stone-500 uppercase tracking-widest font-bold">
+                Antrean Editor (Pending)
+              </span>
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-[#1A1A1A] border border-stone-100 dark:border-stone-800 p-6 rounded-2xl shadow-sm flex items-center gap-4">
+            <div className="p-3 bg-emerald-50 dark:bg-emerald-950/30 rounded-xl text-emerald-600 dark:text-emerald-400">
+              <CheckCircle className="h-6 w-6" />
+            </div>
+            <div>
+              <span className="block text-2xl font-bold font-sans text-stone-900 dark:text-stone-100">
+                {acceptedCount}
+              </span>
+              <span className="text-xs text-stone-500 uppercase tracking-widest font-bold">
+                Accepted / Posted
+              </span>
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-[#1A1A1A] border border-stone-100 dark:border-stone-800 p-6 rounded-2xl shadow-sm flex items-center gap-4">
             <div className="p-3 bg-purple-50 dark:bg-purple-950/30 rounded-xl text-purple-600 dark:text-purple-400">
               <Users className="h-6 w-6" />
             </div>
@@ -250,52 +358,27 @@ export default function AdminPanel() {
               </span>
             </div>
           </div>
-
-          <div className="bg-white dark:bg-[#1A1A1A] border border-stone-100 dark:border-stone-800 p-6 rounded-2xl shadow-sm flex items-center gap-4">
-            <div className="p-3 bg-stone-50 dark:bg-[#151515] rounded-xl text-stone-600 dark:text-stone-400">
-              <BookOpen className="h-6 w-6" />
-            </div>
-            <div>
-              <span className="block text-2xl font-bold font-sans text-stone-900 dark:text-stone-100">
-                {poems.length}
-              </span>
-              <span className="text-xs text-stone-500 uppercase tracking-widest font-bold">
-                Total Cerita
-              </span>
-            </div>
-          </div>
-
-          <div className="bg-white dark:bg-[#1A1A1A] border border-stone-100 dark:border-stone-800 p-6 rounded-2xl shadow-sm flex items-center gap-4">
-            <div className="p-3 bg-stone-50 dark:bg-[#151515] rounded-xl text-[#8B5E3C] dark:text-[#C9A27C]">
-              <Palette className="h-6 w-6" />
-            </div>
-            <div>
-              <span className="block text-2xl font-bold font-sans text-stone-900 dark:text-stone-100">
-                {articles.length}
-              </span>
-              <span className="text-xs text-stone-500 uppercase tracking-widest font-bold">
-                Artikel Seni
-              </span>
-            </div>
-          </div>
-
-          <div className="bg-white dark:bg-[#1A1A1A] border border-stone-100 dark:border-stone-800 p-6 rounded-2xl shadow-sm flex items-center gap-4">
-            <div className="p-3 bg-amber-50 dark:bg-amber-950/30 rounded-xl text-amber-600 dark:text-amber-400">
-              <Clock className="h-6 w-6" />
-            </div>
-            <div>
-              <span className="block text-2xl font-bold font-sans text-stone-900 dark:text-stone-100">
-                {pendingReviewCount}
-              </span>
-              <span className="text-xs text-stone-500 uppercase tracking-widest font-bold">
-                Antrean Review
-              </span>
-            </div>
-          </div>
         </div>
 
         {/* Tabs */}
         <div className="flex flex-wrap gap-3 mb-8">
+          <button
+            onClick={() => setActiveTab('approvals')}
+            className={`inline-flex items-center gap-2 px-6 py-3 rounded-full text-xs font-bold uppercase tracking-widest transition-all cursor-pointer ${
+              activeTab === 'approvals'
+                ? 'bg-[#8B5E3C] text-white dark:bg-[#C9A27C] dark:text-[#1A1A1A] shadow-sm'
+                : 'bg-white dark:bg-[#1A1A1A] text-stone-600 dark:text-stone-400 border border-stone-200 dark:border-stone-800'
+            }`}
+          >
+            <ShieldCheck className="w-4 h-4" />
+            Persetujuan Karya
+            {inReviewCount > 0 && (
+              <span className="ml-1 px-2 py-0.5 rounded-full bg-sky-400 text-[#1A1A1A] text-[10px] font-bold">
+                {inReviewCount}
+              </span>
+            )}
+          </button>
+
           <button
             onClick={() => setActiveTab('users')}
             className={`inline-flex items-center gap-2 px-6 py-3 rounded-full text-xs font-bold uppercase tracking-widest transition-all cursor-pointer ${
@@ -329,9 +412,205 @@ export default function AdminPanel() {
             }`}
           >
             <Tag className="w-4 h-4" />
-            Kategori Cerita ({poemCategories.length})
+            Kategori Puisi / Cerpen ({poemCategories.length})
           </button>
         </div>
+
+        {/* Tab 0: Persetujuan Karya (ACC / Decline) */}
+        {activeTab === 'approvals' && (
+          <div className="bg-white dark:bg-[#1A1A1A] rounded-[2rem] border border-stone-100 dark:border-stone-800 shadow-sm overflow-hidden">
+            <div className="px-8 py-5 border-b border-stone-100 dark:border-stone-800 bg-stone-50 dark:bg-[#151515] space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <h2 className="font-serif font-bold text-stone-900 dark:text-stone-100 text-lg">
+                  Keputusan Akhir Admin (ACC / Decline)
+                </h2>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { key: 'all', label: 'Semua Jenis' },
+                    { key: 'artikel_seni', label: 'Artikel Seni' },
+                    { key: 'puisi', label: 'Puisi' },
+                    { key: 'cerpen', label: 'Cerpen' },
+                  ].map((t) => (
+                    <button
+                      key={t.key}
+                      onClick={() => setTypeFilter(t.key)}
+                      className={`px-3 py-1.5 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
+                        typeFilter === t.key
+                          ? 'bg-purple-600 text-white'
+                          : 'bg-white dark:bg-[#1A1A1A] text-stone-600 dark:text-stone-400 border border-stone-200 dark:border-stone-800'
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {[
+                  { key: WORK_STATUS.IN_REVIEW, label: `In Review (${inReviewCount})` },
+                  { key: WORK_STATUS.PENDING, label: `Pending (${pendingCount})` },
+                  { key: WORK_STATUS.ACCEPTED, label: `Accepted / Posted (${acceptedCount})` },
+                  { key: WORK_STATUS.DECLINED, label: 'Declined' },
+                  { key: 'all', label: `Semua (${allWorks.length})` },
+                ].map((f) => (
+                  <button
+                    key={f.key}
+                    onClick={() => setStatusFilter(f.key)}
+                    className={`px-3.5 py-1.5 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
+                      statusFilter === f.key
+                        ? 'bg-[#8B5E3C] text-white dark:bg-[#C9A27C] dark:text-[#1A1A1A]'
+                        : 'bg-white dark:bg-[#1A1A1A] text-stone-600 dark:text-stone-400 border border-stone-200 dark:border-stone-800'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filteredWorks.length > 0 ? (
+              <div className="divide-y divide-stone-100 dark:divide-stone-800">
+                {filteredWorks.map((work) => {
+                  const normStatus = normalizeWorkStatus(work.status);
+                  const statusMeta = WORK_STATUS_META[normStatus] || WORK_STATUS_META.draft;
+                  const isDeclining = decliningKey === work._key;
+                  const detailPath = work._kind === 'article' ? `/art-articles/${work.slug}` : `/poems/${work.slug}`;
+
+                  return (
+                    <div
+                      key={work._key}
+                      className="p-8 hover:bg-stone-50/50 dark:hover:bg-[#151515]/30 transition-colors"
+                    >
+                      <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-6">
+                        <div className="flex-grow max-w-3xl">
+                          <div className="flex flex-wrap items-center gap-2 mb-2.5">
+                            <span className={`text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full ${statusMeta.badgeClass}`}>
+                              {statusMeta.label}
+                            </span>
+                            <span className="text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full bg-[#8B5E3C]/10 dark:bg-[#C9A27C]/10 text-[#8B5E3C] dark:text-[#C9A27C]">
+                              {WORK_TYPE_LABELS[work._type] || 'Karya'}
+                            </span>
+                            <span className="text-xs text-stone-400">
+                              &bull; Penulis: <strong className="text-stone-600 dark:text-stone-300">{work.writer?.name || 'Pengguna'}</strong>
+                            </span>
+                            {work.reviewer && (
+                              <span className="text-xs text-sky-600 dark:text-sky-400">
+                                &bull; Ditinjau: <strong>{work.reviewer.name}</strong>
+                              </span>
+                            )}
+                          </div>
+
+                          <h3 className="text-xl font-serif font-bold text-stone-900 dark:text-stone-100 hover:text-[#8B5E3C] dark:hover:text-[#C9A27C] transition-colors mb-2">
+                            <Link to={detailPath}>{work.title}</Link>
+                          </h3>
+
+                          <p className="text-stone-500 dark:text-stone-400 text-sm italic font-serif line-clamp-2">
+                            &ldquo;{work.excerpt || 'Tidak ada ringkasan...'}&rdquo;
+                          </p>
+
+                          {work.review_note && (
+                            <div className="mt-3 inline-flex items-start gap-2 text-xs text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/20 border border-sky-200 dark:border-sky-900/40 px-3.5 py-2 rounded-xl mr-2">
+                              <Info className="w-4 h-4 shrink-0 mt-0.5" />
+                              <span>
+                                <strong>Catatan Editor:</strong> {work.review_note}
+                              </span>
+                            </div>
+                          )}
+
+                          {work.decision_note && (
+                            <div className="mt-3 inline-flex items-start gap-2 text-xs text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/40 px-3.5 py-2 rounded-xl">
+                              <MessageSquareWarning className="w-4 h-4 shrink-0 mt-0.5" />
+                              <span>
+                                <strong>Alasan Declined:</strong> {work.decision_note}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
+                          <Link
+                            to={detailPath}
+                            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-stone-50 dark:bg-[#151515] text-stone-700 dark:text-stone-200 border border-stone-200 dark:border-stone-700 hover:border-[#8B5E3C] text-xs font-bold uppercase tracking-wider"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            Baca
+                          </Link>
+
+                          {normStatus !== WORK_STATUS.ACCEPTED && (
+                            <button
+                              onClick={() => handleAcceptWork(work)}
+                              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold uppercase tracking-wider cursor-pointer"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              ACC / Posted
+                            </button>
+                          )}
+
+                          <button
+                            onClick={() => {
+                              if (isDeclining) {
+                                setDecliningKey(null);
+                                setDecisionNote('');
+                              } else {
+                                setDecliningKey(work._key);
+                                setDecisionNote(work.decision_note || '');
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-900/40 hover:bg-rose-100 text-xs font-bold uppercase tracking-wider cursor-pointer"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            {isDeclining ? 'Batal' : 'Tolak (Declined)'}
+                          </button>
+                        </div>
+                      </div>
+
+                      {isDeclining && (
+                        <form
+                          onSubmit={(e) => handleSubmitDecline(e, work)}
+                          className="mt-5 p-4 rounded-2xl bg-rose-50/60 dark:bg-rose-950/10 border border-rose-200 dark:border-rose-900/40 space-y-3"
+                        >
+                          <label className="block text-xs font-bold uppercase tracking-widest text-rose-900 dark:text-rose-200">
+                            Alasan Penolakan (Declined) untuk Penulis
+                          </label>
+                          <textarea
+                            value={decisionNote}
+                            onChange={(e) => setDecisionNote(e.target.value)}
+                            rows={2}
+                            placeholder="Jelaskan alasan penolakan atau perbaikan yang dibutuhkan..."
+                            className="w-full bg-white dark:bg-[#151515] border border-rose-200 dark:border-stone-800 rounded-xl px-4 py-2.5 text-sm text-[#1A1A1A] dark:text-[#EAEAEA] focus:outline-none focus:border-rose-500"
+                            required
+                          />
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setDecliningKey(null)}
+                              className="px-4 py-2 rounded-xl text-xs font-bold text-stone-600 dark:text-stone-300 bg-white dark:bg-[#151515] border border-stone-200 dark:border-stone-800 cursor-pointer"
+                            >
+                              Batal
+                            </button>
+                            <button
+                              type="submit"
+                              className="px-5 py-2 rounded-xl text-xs font-bold uppercase tracking-wider text-white bg-rose-600 hover:bg-rose-700 cursor-pointer"
+                            >
+                              Simpan Keputusan Declined
+                            </button>
+                          </div>
+                        </form>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="p-16 text-center">
+                <p className="text-stone-500 dark:text-stone-400 font-serif italic">
+                  Tidak ada karya pada filter status dan jenis ini.
+                </p>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Tab 1: Users & Roles */}
         {activeTab === 'users' && (
@@ -373,7 +652,7 @@ export default function AdminPanel() {
                           )}
                         </div>
                         <p className="text-xs text-stone-500 dark:text-stone-400 truncate mt-0.5">
-                          {u.email} &middot; {u.poems_count ?? 0} cerita &middot; {u.art_articles_count ?? 0} artikel seni
+                          {u.email} &middot; {u.poems_count ?? 0} puisi/cerpen &middot; {u.art_articles_count ?? 0} artikel seni
                         </p>
                       </div>
                     </div>
@@ -410,7 +689,7 @@ export default function AdminPanel() {
           </div>
         )}
 
-        {/* Tab 2: Art Categories (Tambah, Ubah, Hapus) */}
+        {/* Tab 2: Art Categories */}
         {activeTab === 'artCategories' && (
           <div className="bg-white dark:bg-[#1A1A1A] rounded-[2rem] border border-stone-100 dark:border-stone-800 shadow-sm p-8">
             <h2 className="font-serif font-bold text-stone-900 dark:text-stone-100 text-lg mb-6">
@@ -452,27 +731,17 @@ export default function AdminPanel() {
                           className="flex-grow bg-white dark:bg-[#1A1A1A] border border-stone-300 dark:border-stone-700 rounded-lg px-2.5 py-1.5 text-sm text-[#1A1A1A] dark:text-[#EAEAEA]"
                           autoFocus
                         />
-                        <button
-                          onClick={() => handleSaveEditArtCategory(cat.id)}
-                          className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg cursor-pointer"
-                          title="Simpan"
-                        >
+                        <button onClick={() => handleSaveEditArtCategory(cat.id)} className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg cursor-pointer" title="Simpan">
                           <Check className="w-4 h-4" />
                         </button>
-                        <button
-                          onClick={() => setEditingArtCatId(null)}
-                          className="p-1.5 text-stone-400 hover:bg-stone-200 rounded-lg cursor-pointer"
-                          title="Batal"
-                        >
+                        <button onClick={() => setEditingArtCatId(null)} className="p-1.5 text-stone-400 hover:bg-stone-200 rounded-lg cursor-pointer" title="Batal">
                           <X className="w-4 h-4" />
                         </button>
                       </div>
                     ) : (
                       <>
                         <div className="min-w-0">
-                          <p className="font-bold text-sm text-stone-900 dark:text-stone-100 truncate">
-                            {cat.name}
-                          </p>
+                          <p className="font-bold text-sm text-stone-900 dark:text-stone-100 truncate">{cat.name}</p>
                           <p className="text-[11px] text-stone-400 truncate">/{cat.slug}</p>
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
@@ -503,11 +772,11 @@ export default function AdminPanel() {
           </div>
         )}
 
-        {/* Tab 3: Poem Categories (Tambah, Ubah, Hapus) */}
+        {/* Tab 3: Poem Categories */}
         {activeTab === 'poemCategories' && (
           <div className="bg-white dark:bg-[#1A1A1A] rounded-[2rem] border border-stone-100 dark:border-stone-800 shadow-sm p-8">
             <h2 className="font-serif font-bold text-stone-900 dark:text-stone-100 text-lg mb-6">
-              Kelola Kategori Cerita
+              Kelola Kategori Puisi &amp; Cerpen
             </h2>
 
             <form onSubmit={handleAddPoemCategory} className="flex flex-col sm:flex-row gap-3 mb-8">
@@ -515,7 +784,7 @@ export default function AdminPanel() {
                 type="text"
                 value={newCategoryName}
                 onChange={(e) => setNewCategoryName(e.target.value)}
-                placeholder="Nama kategori cerita baru (mis. Misteri)"
+                placeholder="Nama kategori baru (mis. Misteri)"
                 className="flex-grow bg-stone-50 dark:bg-[#151515] border border-stone-200 dark:border-stone-800 rounded-xl px-4 py-3 text-sm text-[#1A1A1A] dark:text-[#EAEAEA] focus:outline-none focus:border-[#8B5E3C]"
                 required
               />
@@ -545,27 +814,17 @@ export default function AdminPanel() {
                           className="flex-grow bg-white dark:bg-[#1A1A1A] border border-stone-300 dark:border-stone-700 rounded-lg px-2.5 py-1.5 text-sm text-[#1A1A1A] dark:text-[#EAEAEA]"
                           autoFocus
                         />
-                        <button
-                          onClick={() => handleSaveEditPoemCategory(cat.id)}
-                          className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg cursor-pointer"
-                          title="Simpan"
-                        >
+                        <button onClick={() => handleSaveEditPoemCategory(cat.id)} className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg cursor-pointer" title="Simpan">
                           <Check className="w-4 h-4" />
                         </button>
-                        <button
-                          onClick={() => setEditingPoemCatId(null)}
-                          className="p-1.5 text-stone-400 hover:bg-stone-200 rounded-lg cursor-pointer"
-                          title="Batal"
-                        >
+                        <button onClick={() => setEditingPoemCatId(null)} className="p-1.5 text-stone-400 hover:bg-stone-200 rounded-lg cursor-pointer" title="Batal">
                           <X className="w-4 h-4" />
                         </button>
                       </div>
                     ) : (
                       <>
                         <div className="min-w-0">
-                          <p className="font-bold text-sm text-stone-900 dark:text-stone-100 truncate">
-                            {cat.name}
-                          </p>
+                          <p className="font-bold text-sm text-stone-900 dark:text-stone-100 truncate">{cat.name}</p>
                           <p className="text-[11px] text-stone-400 truncate">/{cat.slug}</p>
                         </div>
                         <div className="flex items-center gap-1 shrink-0">

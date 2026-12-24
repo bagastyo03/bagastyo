@@ -12,6 +12,7 @@ class ArtArticleSeeder extends Seeder
 {
     public function run(): void
     {
+        $admin = User::where('role', 'admin')->first() ?? User::first();
         $editor = User::where('role', 'editor')->first() ?? User::first();
         $pengguna = User::where('role', 'pengguna')->first() ?? User::first();
         $categories = ArtCategory::all();
@@ -26,9 +27,11 @@ class ArtArticleSeeder extends Seeder
                 'excerpt' => 'Menelusuri bagaimana perupa muda Indonesia mengolah ruang kosong, tekstur tanah, dan ingatan kolektif di atas kanvas.',
                 'content' => '<p>Dalam beberapa tahun terakhir, pameran seni rupa kontemporer di berbagai kota menunjukkan kecenderungan baru: keberanian menyisakan ruang sunyi pada bidang kanvas. Alih-alih memenuhi seluruh permukaan dengan warna kontras, banyak perupa justru membiarkan tekstur mentah linen dan sapuan kuas tipis berbicara.</p><blockquote>Ruang kosong bukan ketiadaan makna, melainkan jeda tempat mata dan ingatan pembaca bertemu.</blockquote><p>Pendekatan ini terasa dekat dengan tradisi estetika Nusantara yang menghargai keseimbangan antara isi dan jeda. Ketika pengunjung berdiri di depan karya berukuran besar tersebut, pengalaman melihat berubah menjadi pengalaman merenung yang intim dan personal.</p>',
                 'user_id' => $editor->id,
-                'status' => 'published',
+                'status' => 'accepted',
                 'reviewed_by' => $editor->id,
+                'approved_by' => $admin->id,
                 'reviewed_at' => now()->subDays(2),
+                'approved_at' => now()->subDays(2),
                 'published_at' => now()->subDays(2),
                 'views' => 128,
             ],
@@ -41,9 +44,11 @@ class ArtArticleSeeder extends Seeder
                 'excerpt' => 'Dialog antara laras pelog-slendro dengan bunyi elektronik ambient yang lahir dari studio-studio independen.',
                 'content' => '<p>Bunyi perunggu yang dipukul perlahan memiliki gema panjang yang sulit ditiru instrumen modern. Di tangan komposer muda, gema tersebut dipadukan dengan rekaman lapangan suasana stasiun, hujan sore, dan synthesizer analog.</p><p>Kolaborasi semacam ini tidak memutus akar tradisi, melainkan memperluas telinga pendengar hari ini agar kembali peka terhadap dinamika nada dan keheningan di tengah bisingnya kota.</p>',
                 'user_id' => $editor->id,
-                'status' => 'published',
+                'status' => 'accepted',
                 'reviewed_by' => $editor->id,
+                'approved_by' => $admin->id,
                 'reviewed_at' => now()->subDay(),
+                'approved_at' => now()->subDay(),
                 'published_at' => now()->subDay(),
                 'views' => 94,
             ],
@@ -54,11 +59,13 @@ class ArtArticleSeeder extends Seeder
                 'art_medium' => 'Ulasan Pementasan',
                 'cover_image' => 'https://images.unsplash.com/photo-1503095396549-807759245b35?auto=format&fit=crop&w=1200&q=80',
                 'excerpt' => 'Sebuah tinjauan pementasan teater eksperimental yang mengandalkan satu sumber lampu sorot dan napas aktor.',
-                'content' => '<p>Tanpa properti panggung yang megah, pertunjukan monolog berdurasi empat puluh lima menit itu membuktikan kekuatan tata cahaya minimalis. Setiap gerak tangan aktor memanjangkan bayangan di dinding latar, menciptakan tokoh kedua yang terus mengawasi.</p><p>Artikel ini diajukan oleh pengguna untuk rubrik Artikel Seni agar ditinjau oleh Editor sebelum diterbitkan.</p>',
+                'content' => '<p>Tanpa properti panggung yang megah, pertunjukan monolog berdurasi empat puluh lima menit itu membuktikan kekuatan tata cahaya minimalis. Setiap gerak tangan aktor memanjangkan bayangan di dinding latar, menciptakan tokoh kedua yang terus mengawasi.</p><p>Artikel ini diajukan oleh pengguna untuk rubrik Artikel Seni agar ditinjau oleh Editor lalu diputuskan Admin sebelum tayang.</p>',
                 'user_id' => $pengguna->id,
-                'status' => 'pending_review',
+                'status' => 'pending',
                 'reviewed_by' => null,
+                'approved_by' => null,
                 'reviewed_at' => null,
+                'approved_at' => null,
                 'published_at' => null,
                 'views' => 0,
             ],
@@ -73,6 +80,7 @@ class ArtArticleSeeder extends Seeder
                     'user_id' => $data['user_id'],
                     'category_id' => $category?->id,
                     'reviewed_by' => $data['reviewed_by'],
+                    'approved_by' => $data['approved_by'],
                     'title' => $data['title'],
                     'art_medium' => $data['art_medium'],
                     'cover_image' => $data['cover_image'],
@@ -80,8 +88,10 @@ class ArtArticleSeeder extends Seeder
                     'content' => $data['content'],
                     'status' => $data['status'],
                     'review_note' => null,
+                    'decision_note' => null,
                     'views' => $data['views'],
                     'reviewed_at' => $data['reviewed_at'],
+                    'approved_at' => $data['approved_at'],
                     'published_at' => $data['published_at'],
                 ]
             );

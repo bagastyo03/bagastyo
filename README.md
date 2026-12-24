@@ -23,7 +23,7 @@ Sistem ini dilengkapi **3 aktor hak akses (`Admin`, `Editor`, `Pengguna`)** sert
 
 ---
 
-## Sistem 3 Aktor (RBAC) & Alur Kurasi Artikel Seni
+## Sistem 3 Aktor (RBAC) & Alur Moderasi Karya (Artikel Seni, Puisi & Cerpen)
 
 Aplikasi menerapkan otorisasi di **frontend** (`ProtectedRoute` & `src/utils/permissions.js`) sekaligus di **backend Laravel** (`auth:sanctum` & `RoleMiddleware` dengan alias `'role'`).
 
@@ -31,25 +31,19 @@ Aplikasi menerapkan otorisasi di **frontend** (`ProtectedRoute` & `src/utils/per
 
 | Hak Akses / Fitur | Pengguna (`pengguna`) | Editor (`editor`) | Admin (`admin`) |
 |---|:---:|:---:|:---:|
-| Baca Cerita & Artikel Seni terbit, Like, Komentar, Follow | Ya | Ya | Ya |
-| Registrasi mandiri (`/login` tab Daftar Akun) | Ya | — | — |
+| Baca karya tayang (`Accepted / Posted`), Like, Komentar, Follow | Ya | Ya | Ya |
+| Registrasi mandiri (`/login` tab Daftar Akun) & Google OAuth | Ya | — | — |
 | Kelola Profil & Upload Foto Profil (`/dashboard/profile`) | Ya | Ya | Ya |
-| Tulis, Edit, Hapus **Cerita** milik sendiri | Ya | Ya | Ya |
-| Tulis / Ajukan **Artikel Seni** | Ya *(masuk `pending_review`)* | Ya *(bisa langsung `published`)* | Ya *(bisa langsung `published`)* |
-| **Panel Kurasi Editor (`/editor`)**: Review, Setujui/Terbitkan, Minta Revisi (dengan catatan), Edit semua Artikel Seni & Moderasi Cerita | Tidak | Ya | Ya |
-| **Panel Admin (`/admin`)**: Manajemen Pengguna & Ubah Role (`admin` / `editor` / `pengguna`), Tambah/Ubah/Hapus Kategori Cerita & Kategori Artikel Seni | Tidak | Tidak | Ya |
+| **Unggah Karya (`Artikel Seni`, `Puisi`, `Cerpen`)** | Ya *(status awal `Pending`)* | Ya *(status awal `In Review`)* | Ya *(bisa langsung `Accepted / Posted`)* |
+| **Pantau Status Moderasi Karya** (`Pending` / `In Review` / `Accepted / Posted` / `Declined` + catatan) | Ya | Ya | Ya |
+| **Panel Tinjauan Editor (`/editor`)**: Baca & tinjau antrean `Pending` → ubah menjadi **`In Review`** (+ catatan tinjauan) | Tidak | Ya | Ya |
+| **Panel Admin (`/admin`)**: Keputusan akhir **`ACC / Posted`** atau **`Declined`** (+ alasan), kelola Pengguna/Role & kategori | Tidak | Tidak | Ya |
 
-### Alur Kurasi Artikel Seni
+### Alur Moderasi 3 Role
 
-1. **Pengajuan oleh Pengguna (`pengguna`):**
-   - Pengguna menulis Artikel Seni di `/dashboard/art-articles/create`, memilih kategori seni, medium/fokus (opsional), ringkasan, isi artikel (Quill), dan mengunggah gambar sampul (`multipart/form-data` atau URL).
-   - Pengguna dapat menyimpan sebagai **Draf** (`draft`) atau klik **Ajukan ke Editor** (`pending_review`). Server Laravel memblokir percobaan `pengguna` menerbitkan langsung tanpa kurasi.
-2. **Kurasi oleh Editor / Admin (`/editor`):**
-   - Editor membuka **Panel Kurasi Editor** (`/editor`), memeriksa daftar artikel berstatus `Menunggu Review`, lalu memilih:
-     - **Setujui & Terbitkan** → status berubah menjadi `published`, `reviewed_by` & `published_at` tercatat, dan artikel tampil di katalog publik `/art-articles` serta beranda `/`.
-     - **Minta Revisi** → status berubah menjadi `rejected` disertai `review_note` (wajib diisi). Catatan revisi tampil di dashboard penulis (`/dashboard`) dan halaman edit artikel.
-3. **Perbaikan & Pengajuan Ulang:**
-   - Penulis mengedit artikel dari dashboard lalu mengirim ulang ke `pending_review` untuk ditinjau kembali oleh Editor.
+1. **Pengguna mengunggah karya (`Pending / Menunggu`):** Pengguna memilih jenis karya (**Artikel Seni**, **Puisi**, atau **Cerpen**) lalu mengunggah karya ke antrean Editor (atau menyimpan sebagai Draf). Status langsung terlihat pada *3-Step Moderation Stepper* di `/dashboard`.
+2. **Editor membaca & meninjau karya (`In Review`):** Editor membuka `/editor`, membaca karya berstatus `Pending`, lalu menekan **Tinjau → In Review** (disertai catatan tinjauan opsional). Sistem mencatat `reviewed_by` & `reviewed_at`.
+3. **Admin memberikan keputusan akhir (`Accepted / Posted` atau `Declined`):** Admin membuka `/admin` tab **Persetujuan Karya** lalu memilih **ACC / Posted** (karya tayang ke publik) atau **Tolak (Declined)** disertai alasan (`decision_note`) agar Pengguna dapat memperbaiki dan mengajukan ulang.
 
 ---
 

@@ -13,6 +13,7 @@ class ArtArticle extends Model
         'user_id',
         'category_id',
         'reviewed_by',
+        'approved_by',
         'title',
         'slug',
         'art_medium',
@@ -21,13 +22,16 @@ class ArtArticle extends Model
         'content',
         'status',
         'review_note',
+        'decision_note',
         'views',
         'reviewed_at',
+        'approved_at',
         'published_at',
     ];
 
     protected $casts = [
         'reviewed_at' => 'datetime',
+        'approved_at' => 'datetime',
         'published_at' => 'datetime',
     ];
 
@@ -44,6 +48,11 @@ class ArtArticle extends Model
     public function reviewer()
     {
         return $this->belongsTo(User::class, 'reviewed_by');
+    }
+
+    public function approver()
+    {
+        return $this->belongsTo(User::class, 'approved_by');
     }
 
     public function likes()

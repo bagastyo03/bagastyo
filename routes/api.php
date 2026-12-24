@@ -58,17 +58,22 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/art-articles/{artArticle}/comments', [ArtArticleController::class, 'storeComment']);
     Route::delete('/art-comments/{artComment}', [ArtArticleController::class, 'destroyComment']);
 
-    // Editor & Admin Moderation Routes
+    // Editor & Admin Moderation Routes (Stage 2: Pending -> In Review)
     Route::middleware('role:editor,admin')->group(function () {
         Route::get('/editor/poems', [PoemController::class, 'all']);
+        Route::post('/editor/poems/{poem}/review', [PoemController::class, 'editorReview']);
         Route::patch('/poems/{poem}/status', [PoemController::class, 'updateStatus']);
 
         Route::get('/editor/art-articles', [ArtArticleController::class, 'all']);
-        Route::post('/art-articles/{artArticle}/review', [ArtArticleController::class, 'review']);
+        Route::post('/editor/art-articles/{artArticle}/review', [ArtArticleController::class, 'editorReview']);
+        Route::post('/art-articles/{artArticle}/review', [ArtArticleController::class, 'editorReview']);
     });
 
-    // Admin-only Routes
+    // Admin-only Routes (Stage 3: Final Decision ACC / Decline + Management)
     Route::middleware('role:admin')->prefix('admin')->group(function () {
+        Route::post('/poems/{poem}/decide', [PoemController::class, 'adminDecide']);
+        Route::post('/art-articles/{artArticle}/decide', [ArtArticleController::class, 'adminDecide']);
+
         Route::get('/users', [AdminUserController::class, 'index']);
         Route::patch('/users/{user}/role', [AdminUserController::class, 'updateRole']);
         Route::delete('/users/{user}', [AdminUserController::class, 'destroy']);

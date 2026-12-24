@@ -13,7 +13,7 @@ class ArtArticleController extends Controller
 {
     private function formatArticle(ArtArticle $article, bool $includeComments = false): array
     {
-        $article->loadMissing(['user', 'category', 'reviewer', 'likes.user']);
+        $article->loadMissing(['user', 'category', 'reviewer', 'approver', 'likes.user']);
 
         $likers = $article->likes
             ->map(fn ($like) => $like->user ? [
@@ -31,6 +31,7 @@ class ArtArticleController extends Controller
             'author_id' => $article->user_id,
             'category_id' => $article->category_id,
             'reviewed_by' => $article->reviewed_by,
+            'approved_by' => $article->approved_by,
             'title' => $article->title,
             'slug' => $article->slug,
             'art_medium' => $article->art_medium ?? '',
@@ -39,8 +40,10 @@ class ArtArticleController extends Controller
             'content' => $article->content,
             'status' => $article->status,
             'review_note' => $article->review_note ?? '',
+            'decision_note' => $article->decision_note ?? '',
             'views' => $article->views ?? 0,
             'reviewed_at' => $article->reviewed_at?->toISOString(),
+            'approved_at' => $article->approved_at?->toISOString(),
             'published_at' => $article->published_at?->toISOString(),
             'created_at' => $article->created_at?->toISOString(),
             'updated_at' => $article->updated_at?->toISOString(),
@@ -65,6 +68,11 @@ class ArtArticleController extends Controller
                 'id' => $article->reviewer->id,
                 'name' => $article->reviewer->name,
                 'role' => $article->reviewer->role,
+            ] : null,
+            'approver' => $article->approver ? [
+                'id' => $article->approver->id,
+                'name' => $article->approver->name,
+                'role' => $article->approver->role,
             ] : null,
             'likers' => $likers,
             'likes_count' => $likers->count(),
@@ -101,21 +109,37 @@ class ArtArticleController extends Controller
         return $data;
     }
 
+    private function normalizeStatus(?string $raw): ?string
+    {
+        return match ($raw) {
+            'published' => 'accepted',
+            'pending_review' => 'pending',
+            'rejected' => 'declined',
+            default => $raw,
+        };
+    }
+
     private function resolveStatusForUser($user, ?string $requestedStatus): string
     {
-        if ($user->isEditorOrAdmin()) {
-            return in_array($requestedStatus, ['published', 'pending_review', 'draft', 'rejected'], true)
-                ? $requestedStatus
-                : 'published';
+        $normalized = $this->normalizeStatus($requestedStatus);
+        if ($user->isAdmin()) {
+            return in_array($normalized, ['draft', 'pending', 'in_review', 'accepted', 'declined'], true)
+                ? $normalized
+                : 'accepted';
+        }
+        if ($user->role === 'editor') {
+            return in_array($normalized, ['draft', 'in_review'], true)
+                ? $normalized
+                : 'in_review';
         }
 
-        return $requestedStatus === 'draft' ? 'draft' : 'pending_review';
+        return $normalized === 'draft' ? 'draft' : 'pending';
     }
 
     public function index()
     {
-        $articles = ArtArticle::where('status', 'published')
-            ->with(['user', 'category', 'reviewer', 'likes.user'])
+        $articles = ArtArticle::whereIn('status', ['accepted', 'published'])
+            ->with(['user', 'category', 'reviewer', 'approver', 'likes.user'])
             ->orderByDesc('published_at')
             ->orderByDesc('created_at')
             ->get()
@@ -126,7 +150,7 @@ class ArtArticleController extends Controller
 
     public function all()
     {
-        $articles = ArtArticle::with(['user', 'category', 'reviewer', 'likes.user'])
+        $articles = ArtArticle::with(['user', 'category', 'reviewer', 'approver', 'likes.user'])
             ->orderByDesc('created_at')
             ->get()
             ->map(fn (ArtArticle $article) => $this->formatArticle($article));
@@ -137,7 +161,7 @@ class ArtArticleController extends Controller
     public function mine(Request $request)
     {
         $articles = ArtArticle::where('user_id', $request->user()->id)
-            ->with(['user', 'category', 'reviewer', 'likes.user'])
+            ->with(['user', 'category', 'reviewer', 'approver', 'likes.user'])
             ->orderByDesc('updated_at')
             ->orderByDesc('created_at')
             ->get()
@@ -149,7 +173,7 @@ class ArtArticleController extends Controller
     public function show(Request $request, string $slug)
     {
         $article = ArtArticle::where('slug', $slug)
-            ->with(['user', 'category', 'reviewer', 'likes.user'])
+            ->with(['user', 'category', 'reviewer', 'approver', 'likes.user'])
             ->firstOrFail();
 
         $viewer = $request->user('sanctum');
@@ -157,11 +181,12 @@ class ArtArticleController extends Controller
             $viewer->isEditorOrAdmin() || (int) $viewer->id === (int) $article->user_id
         );
 
-        if ($article->status !== 'published' && ! $canViewUnpublished) {
+        $isPublic = in_array($article->status, ['accepted', 'published'], true);
+        if (! $isPublic && ! $canViewUnpublished) {
             return response()->json(['message' => 'Artikel seni tidak ditemukan.'], 404);
         }
 
-        if ($article->status === 'published') {
+        if ($isPublic) {
             $article->increment('views');
             $article->refresh();
         }
@@ -179,7 +204,7 @@ class ArtArticleController extends Controller
             'art_medium' => ['nullable', 'string', 'max:120'],
             'excerpt' => ['nullable', 'string', 'max:1000'],
             'content' => ['required', 'string'],
-            'status' => ['nullable', 'in:draft,pending_review,published,rejected'],
+            'status' => ['nullable', 'in:draft,pending,in_review,accepted,declined,pending_review,published,rejected'],
             'cover_image_file' => ['nullable', 'image', 'max:4096'],
             'cover_image' => ['nullable', 'string', 'max:1000'],
         ]);
@@ -201,12 +226,14 @@ class ArtArticleController extends Controller
         }
 
         $finalStatus = $this->resolveStatusForUser($user, $validated['status'] ?? null);
-        $isDirectPublish = $finalStatus === 'published' && $user->isEditorOrAdmin();
+        $isEditorSubmitting = $finalStatus === 'in_review' && $user->role === 'editor';
+        $isAdminPublishing = $finalStatus === 'accepted' && $user->isAdmin();
 
         $article = ArtArticle::create([
             'user_id' => $user->id,
             'category_id' => $validated['category_id'],
-            'reviewed_by' => $isDirectPublish ? $user->id : null,
+            'reviewed_by' => ($isEditorSubmitting || $isAdminPublishing) ? $user->id : null,
+            'approved_by' => $isAdminPublishing ? $user->id : null,
             'title' => $validated['title'],
             'slug' => $slug,
             'art_medium' => $validated['art_medium'] ?? '',
@@ -215,9 +242,11 @@ class ArtArticleController extends Controller
             'content' => $validated['content'],
             'status' => $finalStatus,
             'review_note' => null,
+            'decision_note' => null,
             'views' => 0,
-            'reviewed_at' => $isDirectPublish ? now() : null,
-            'published_at' => $isDirectPublish ? now() : null,
+            'reviewed_at' => ($isEditorSubmitting || $isAdminPublishing) ? now() : null,
+            'approved_at' => $isAdminPublishing ? now() : null,
+            'published_at' => $isAdminPublishing ? now() : null,
         ]);
 
         return response()->json([
@@ -239,7 +268,7 @@ class ArtArticleController extends Controller
             'art_medium' => ['nullable', 'string', 'max:120'],
             'excerpt' => ['nullable', 'string', 'max:1000'],
             'content' => ['required', 'string'],
-            'status' => ['nullable', 'in:draft,pending_review,published,rejected'],
+            'status' => ['nullable', 'in:draft,pending,in_review,accepted,declined,pending_review,published,rejected'],
             'cover_image_file' => ['nullable', 'image', 'max:4096'],
             'cover_image' => ['nullable', 'string', 'max:1000'],
         ]);
@@ -258,8 +287,8 @@ class ArtArticleController extends Controller
         }
 
         $finalStatus = $this->resolveStatusForUser($user, $validated['status'] ?? $artArticle->status);
-        $shouldClearNote = $artArticle->status === 'rejected' && $finalStatus === 'pending_review';
-        $isPublishedNow = $finalStatus === 'published' && $user->isEditorOrAdmin();
+        $isResubmitting = $artArticle->status === 'declined' && $finalStatus === 'pending';
+        $isAdminPublishing = $finalStatus === 'accepted' && $user->isAdmin();
 
         $artArticle->update([
             'title' => $validated['title'],
@@ -269,10 +298,10 @@ class ArtArticleController extends Controller
             'excerpt' => $validated['excerpt'] ?? $artArticle->excerpt,
             'content' => $validated['content'],
             'status' => $finalStatus,
-            'review_note' => $shouldClearNote ? null : $artArticle->review_note,
-            'reviewed_by' => $isPublishedNow ? ($artArticle->reviewed_by ?? $user->id) : $artArticle->reviewed_by,
-            'reviewed_at' => $isPublishedNow ? ($artArticle->reviewed_at ?? now()) : $artArticle->reviewed_at,
-            'published_at' => $isPublishedNow ? ($artArticle->published_at ?? now()) : $artArticle->published_at,
+            'decision_note' => $isResubmitting ? null : $artArticle->decision_note,
+            'approved_by' => $isAdminPublishing ? ($artArticle->approved_by ?? $user->id) : $artArticle->approved_by,
+            'approved_at' => $isAdminPublishing ? ($artArticle->approved_at ?? now()) : $artArticle->approved_at,
+            'published_at' => $isAdminPublishing ? ($artArticle->published_at ?? now()) : $artArticle->published_at,
         ]);
 
         return response()->json([
@@ -281,34 +310,67 @@ class ArtArticleController extends Controller
         ]);
     }
 
-    public function review(Request $request, ArtArticle $artArticle)
+    public function editorReview(Request $request, ArtArticle $artArticle)
     {
         $validated = $request->validate([
-            'status' => ['required', 'in:published,rejected,pending_review,draft'],
             'review_note' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $decision = $validated['status'];
         $note = trim((string) ($validated['review_note'] ?? ''));
 
-        if ($decision === 'rejected' && $note === '') {
+        $artArticle->update([
+            'status' => 'in_review',
+            'review_note' => $note !== '' ? $note : ($artArticle->review_note ?: null),
+            'reviewed_by' => $request->user()->id,
+            'reviewed_at' => now(),
+        ]);
+
+        return response()->json([
+            'message' => 'Artikel seni telah ditinjau Editor dan diteruskan ke Admin (In Review).',
+            'article' => $this->formatArticle($artArticle->fresh(), true),
+        ]);
+    }
+
+    public function adminDecide(Request $request, ArtArticle $artArticle)
+    {
+        $validated = $request->validate([
+            'status' => ['required', 'in:accepted,declined'],
+            'decision_note' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $decision = $validated['status'];
+        $note = trim((string) ($validated['decision_note'] ?? ''));
+
+        if ($decision === 'declined' && $note === '') {
             return response()->json([
-                'message' => 'Catatan revisi wajib diisi saat meminta revisi.',
+                'message' => 'Alasan penolakan wajib diisi saat menolak artikel seni (Declined).',
             ], 422);
         }
 
         $artArticle->update([
             'status' => $decision,
-            'review_note' => $decision === 'published' ? null : $note,
-            'reviewed_by' => $request->user()->id,
-            'reviewed_at' => now(),
-            'published_at' => $decision === 'published' ? ($artArticle->published_at ?? now()) : $artArticle->published_at,
+            'decision_note' => $note !== '' ? $note : null,
+            'approved_by' => $request->user()->id,
+            'approved_at' => now(),
+            'published_at' => $decision === 'accepted' ? ($artArticle->published_at ?? now()) : null,
         ]);
 
         return response()->json([
-            'message' => 'Hasil kurasi artikel seni disimpan.',
+            'message' => $decision === 'accepted'
+                ? 'Artikel seni disetujui Admin (Accepted / Posted) dan kini tayang.'
+                : 'Artikel seni ditolak Admin (Declined).',
             'article' => $this->formatArticle($artArticle->fresh(), true),
         ]);
+    }
+
+    public function review(Request $request, ArtArticle $artArticle)
+    {
+        $requested = $this->normalizeStatus($request->input('status'));
+        if (in_array($requested, ['accepted', 'declined'], true) && $request->user()->isAdmin()) {
+            return $this->adminDecide($request->merge(['status' => $requested, 'decision_note' => $request->input('decision_note', $request->input('review_note'))]), $artArticle);
+        }
+
+        return $this->editorReview($request, $artArticle);
     }
 
     public function destroy(Request $request, ArtArticle $artArticle)
